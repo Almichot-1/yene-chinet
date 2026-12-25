@@ -1,0 +1,426 @@
+// Supply Service — supply_db (design Sections 5.5 and 7.1)
+// Module driver: drivers, vehicles, driver_documents, driver_presence, driver_availability
+// Module agent:  agents, agent_territories, onboarding_tasks, field_visits, commissions, agent_documents
+// Module kyc:    kyc_cases, kyc_documents, kyc_reviews, kyc_decisions, rejection_reasons
+// Shared:        outbox_events, processed_events, idempotency_keys
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================== module: driver
+
+/// One row per driver account. `id` IS the Identity account id (CONVENTIONS §4).
+model Driver {
+  id                    String    @id @db.Uuid
+  fullName              String    @default("") @map("full_name")
+  city                  String    @default("addis-ababa")
+  /// PENDING | VERIFIED | REJECTED | SUSPENDED (old approvalStatus, upper case)
+  approvalStatus        String    @default("PENDING") @map("approval_status")
+  /// Overall KYC state: NOT_SUBMITTED | SUBMITTED | UNDER_REVIEW | APPROVED | REJECTED | INFO_REQUESTED
+  kycStatus             String    @default("NOT_SUBMITTED") @map("kyc_status")
+  nationalIdNumber      String?   @unique @map("national_id_number")
+  licenseNumber         String?   @unique @map("license_number")
+  languages             String[]  @default([])
+  preferredLanguage     String?   @map("preferred_language")
+  profilePhotoKey       String?   @map("profile_photo_key")
+  orgId                 String?   @map("org_id") @db.Uuid
+  /// Agent account id that onboarded this driver (null for self sign-up)
+  agentId               String?   @map("agent_id") @db.Uuid
+  activeVehicleId       String?   @map("active_vehicle_id") @db.Uuid
+  online                Boolean   @default(false)
+  activeTripId          String?   @map("active_trip_id") @db.Uuid
+  activeOrderId         String?   @map("active_order_id") @db.Uuid
+  activeDispute         Boolean   @default(false) @map("active_dispute")
+  isEligibleForMatching Boolean   @default(false) @map("is_eligible_for_matching")
+  penaltyBalanceSantim  Int       @default(0) @map("penalty_balance_santim")
+  insuranceExpiry       DateTime? @map("insurance_expiry")
+  ratingAvg             Float     @default(0) @map("rating_avg")
+  ratingCount           Int       @default(0) @map("rating_count")
+  acceptedJobs          Int       @default(0) @map("accepted_jobs")
+  totalOfferedJobs      Int       @default(0) @map("total_offered_jobs")
+  completedTrips        Int       @default(0) @map("completed_trips")
+  cancelledTrips        Int       @default(0) @map("cancelled_trips")
+  lastTripEndedAt       DateTime? @map("last_trip_ended_at")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  activeVehicle Vehicle?             @relation("ActiveVehicle", fields: [activeVehicleId], references: [id])
+  vehicles      Vehicle[]            @relation("OwnedVehicles")
+  documents     DriverDocument[]
+  presence      DriverPresence?
+  availability  DriverAvailability[]
+
+  @@index([approvalStatus])
+  @@index([kycStatus])
+  @@index([orgId])
+  @@index([agentId])
+  @@map("drivers")
+}
+
+model Vehicle {
+  id                  String    @id @default(uuid()) @db.Uuid
+  ownerDriverId       String?   @map("owner_driver_id") @db.Uuid
+  orgId               String?   @map("org_id") @db.Uuid
+  plateNumber         String    @unique @map("plate_number")
+  vin                 String?   @unique
+  /// PICKUP | MINI_TRUCK | MEDIUM_TRUCK | HEAVY_TRUCK (old VehicleType)
+  vehicleType         String    @map("vehicle_type")
+  /// Pricing catalog vehicle category code (Order and Pricing owns the catalog)
+  vehicleCategoryCode String?   @map("vehicle_category_code")
+  brand               String?
+  model               String?
+  year                Int?
+  capacityKg          Float     @map("capacity_kg")
+  capacityM3          Float?    @map("capacity_m3")
+  imageKey            String?   @map("image_key")
+  /// ACTIVE | INACTIVE | MAINTENANCE | RETIRED
+  status              String    @default("ACTIVE")
+  /// PENDING | VERIFIED | REJECTED  (registration + insurance approved through KYC)
+  verificationStatus  String    @default("PENDING") @map("verification_status")
+  insuranceExpiry     DateTime? @map("insurance_expiry")
+  currentDriverId     String?   @map("current_driver_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  owner          Driver?          @relation("OwnedVehicles", fields: [ownerDriverId], references: [id])
+  activeDrivers  Driver[]         @relation("ActiveVehicle")
+  documents      DriverDocument[]
+
+  @@index([ownerDriverId])
+  @@index([orgId])
+  @@map("vehicles")
+}
+
+/// Metadata of KYC files (files live in object storage, bucket yc-kyc).
+model DriverDocument {
+  id              String    @id @default(uuid()) @db.Uuid
+  driverId        String    @map("driver_id") @db.Uuid
+  vehicleId       String?   @map("vehicle_id") @db.Uuid
+  /// NATIONAL_ID | DRIVER_LICENSE | VEHICLE_REGISTRATION | VEHICLE_OWNERSHIP | VEHICLE_INSPECTION | VEHICLE_INSURANCE | PROFILE_PHOTO | OTHER
+  type            String
+  /// FRONT | BACK | SINGLE
+  side            String    @default("SINGLE")
+  /// driverId:vehicleId|-:type:side — one current file per slot
+  slot            String    @unique
+  fileKey         String    @map("file_key")
+  contentType     String?   @map("content_type")
+  sizeBytes       Int?      @map("size_bytes")
+  /// PENDING | APPROVED | REJECTED | EXPIRED
+  status          String    @default("PENDING")
+  rejectionReason String?   @map("rejection_reason")
+  issuedAt        DateTime? @map("issued_at")
+  expiresAt       DateTime? @map("expires_at")
+  uploadedBy      String?   @map("uploaded_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  driver  Driver   @relation(fields: [driverId], references: [id], onDelete: Cascade)
+  vehicle Vehicle? @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+  @@index([vehicleId])
+  @@index([status])
+  @@map("driver_documents")
+}
+
+/// Last known presence in the database (Redis holds the live state, design 5.5).
+model DriverPresence {
+  driverId      String    @id @map("driver_id") @db.Uuid
+  online        Boolean   @default(false)
+  city          String    @default("addis-ababa")
+  lat           Float?
+  lng           Float?
+  heading       Float?
+  speed         Float?
+  lastSeenAt    DateTime? @map("last_seen_at")
+  wentOnlineAt  DateTime? @map("went_online_at")
+  wentOfflineAt DateTime? @map("went_offline_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@map("driver_presence")
+}
+
+/// Weekly availability windows (design table; no endpoint in release 1).
+model DriverAvailability {
+  id          String   @id @default(uuid()) @db.Uuid
+  driverId    String   @map("driver_id") @db.Uuid
+  dayOfWeek   Int      @map("day_of_week")
+  startMinute Int      @map("start_minute")
+  endMinute   Int      @map("end_minute")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  driver Driver @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+  @@map("driver_availability")
+}
+
+// ============================================================== module: agent
+
+/// `id` IS the Identity account id of the agent.
+model Agent {
+  id          String    @id @db.Uuid
+  fullName    String    @default("") @map("full_name")
+  /// PENDING | ACTIVE | SUSPENDED | BLOCKED
+  status      String    @default("PENDING")
+  online      Boolean   @default(false)
+  onlineAt    DateTime? @map("online_at")
+  lastLat     Float?    @map("last_lat")
+  lastLng     Float?    @map("last_lng")
+  ratingAvg   Float     @default(0) @map("rating_avg")
+  ratingCount Int       @default(0) @map("rating_count")
+  createdBy   String?   @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  territories AgentTerritory[]
+  tasks       OnboardingTask[]
+  commissions Commission[]
+  documents   AgentDocument[]
+
+  @@index([status])
+  @@map("agents")
+}
+
+model AgentTerritory {
+  id         String   @id @default(uuid()) @db.Uuid
+  agentId    String   @map("agent_id") @db.Uuid
+  name       String
+  city       String   @default("addis-ababa")
+  region     String?
+  centerLat  Float?   @map("center_lat")
+  centerLng  Float?   @map("center_lng")
+  radiusKm   Float?   @map("radius_km")
+  active     Boolean  @default(true)
+  assignedBy String?  @map("assigned_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@map("agent_territories")
+}
+
+model OnboardingTask {
+  id             String    @id @default(uuid()) @db.Uuid
+  agentId        String    @map("agent_id") @db.Uuid
+  driverId       String?   @map("driver_id") @db.Uuid
+  driverName     String?   @map("driver_name")
+  /// ASSIGNED | ACCEPTED | VISITED | SUBMITTED | APPROVED | REJECTED | CANCELLED
+  status         String    @default("ASSIGNED")
+  notes          String?
+  /// File keys collected by the agent (design: "The task stores file IDs")
+  fileIds        Json      @default("[]") @map("file_ids")
+  createdBy      String?   @map("created_by") @db.Uuid
+  acceptedAt     DateTime? @map("accepted_at")
+  submittedAt    DateTime? @map("submitted_at")
+  completedAt    DateTime? @map("completed_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  agent  Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  visits FieldVisit[]
+
+  @@index([agentId, status])
+  @@index([driverId])
+  @@map("onboarding_tasks")
+}
+
+model FieldVisit {
+  id        String   @id @default(uuid()) @db.Uuid
+  taskId    String   @map("task_id") @db.Uuid
+  agentId   String   @map("agent_id") @db.Uuid
+  lat       Float
+  lng       Float
+  notes     String?
+  visitedAt DateTime @map("visited_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  task OnboardingTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@map("field_visits")
+}
+
+/// One commission per onboarding task whose KYC cases were all approved.
+model Commission {
+  id           String   @id @default(uuid()) @db.Uuid
+  agentId      String   @map("agent_id") @db.Uuid
+  driverId     String   @map("driver_id") @db.Uuid
+  taskId       String   @unique @map("task_id") @db.Uuid
+  amountSantim Int      @map("amount_santim")
+  currency     String   @default("ETB")
+  /// CREATED (sent to Payment and Wallet for crediting) | CANCELLED
+  status       String   @default("CREATED")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@map("commissions")
+}
+
+model AgentDocument {
+  id          String   @id @default(uuid()) @db.Uuid
+  agentId     String   @map("agent_id") @db.Uuid
+  /// NATIONAL_ID | OTHER
+  type        String
+  side        String   @default("SINGLE")
+  fileKey     String   @map("file_key")
+  contentType String?  @map("content_type")
+  sizeBytes   Int?     @map("size_bytes")
+  status      String   @default("PENDING")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@map("agent_documents")
+}
+
+// ============================================================== module: kyc
+
+model KycCase {
+  id              String    @id @default(uuid()) @db.Uuid
+  /// DRIVER_IDENTITY | DRIVER_LICENSE | VEHICLE_REGISTRATION | VEHICLE_INSURANCE | AGENT_IDENTITY | FLEET_ORG
+  type            String
+  /// DRIVER | AGENT | FLEET_ORG
+  ownerType       String    @map("owner_type")
+  /// driverId / agentId / orgId
+  ownerId         String    @map("owner_id") @db.Uuid
+  vehicleId       String?   @map("vehicle_id") @db.Uuid
+  openedBy        String    @map("opened_by") @db.Uuid
+  openedByRole    String    @map("opened_by_role")
+  /// Agent who opened the case (commission rule)
+  agentId         String?   @map("agent_id") @db.Uuid
+  taskId          String?   @map("task_id") @db.Uuid
+  /// SUBMITTED | UNDER_REVIEW | APPROVED | REJECTED | INFO_REQUESTED
+  status          String    @default("SUBMITTED")
+  resubmissionOf  String?   @map("resubmission_of") @db.Uuid
+  reviewerId      String?   @map("reviewer_id") @db.Uuid
+  notes           String?
+  submittedAt     DateTime  @default(now()) @map("submitted_at")
+  reviewStartedAt DateTime? @map("review_started_at")
+  decidedAt       DateTime? @map("decided_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  documents KycDocument[]
+  reviews   KycReview[]
+  decisions KycDecision[]
+
+  @@index([status, type])
+  @@index([ownerId])
+  @@index([taskId])
+  @@map("kyc_cases")
+}
+
+/// Files are not copied: the case stores file keys (and the source document row).
+model KycDocument {
+  id         String   @id @default(uuid()) @db.Uuid
+  caseId     String   @map("case_id") @db.Uuid
+  documentId String?  @map("document_id") @db.Uuid
+  type       String
+  side       String   @default("SINGLE")
+  fileKey    String   @map("file_key")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  kycCase KycCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@map("kyc_documents")
+}
+
+/// Review activity (start review, notes, resubmission). Append-only.
+model KycReview {
+  id         String   @id @default(uuid()) @db.Uuid
+  caseId     String   @map("case_id") @db.Uuid
+  actorId    String   @map("actor_id") @db.Uuid
+  action     String
+  fromStatus String   @map("from_status")
+  toStatus   String   @map("to_status")
+  notes      String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  kycCase KycCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@map("kyc_reviews")
+}
+
+/// Decisions are never overwritten (design 5.5): one row per decision, append-only.
+model KycDecision {
+  id         String   @id @default(uuid()) @db.Uuid
+  caseId     String   @map("case_id") @db.Uuid
+  /// APPROVED | REJECTED | INFO_REQUESTED
+  decision   String
+  reasonCode String?  @map("reason_code")
+  notes      String?
+  decidedBy  String   @map("decided_by") @db.Uuid
+  decidedAt  DateTime @default(now()) @map("decided_at")
+
+  kycCase KycCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@index([caseId])
+  @@map("kyc_decisions")
+}
+
+model RejectionReason {
+  code      String  @id
+  label     String
+  /// ANY | DRIVER | VEHICLE | AGENT | FLEET_ORG
+  appliesTo String  @default("ANY") @map("applies_to")
+  active    Boolean @default(true)
+
+  @@map("rejection_reasons")
+}
+
+// ============================================================== shared
+
+model OutboxEvent {
+  id          String    @id @db.Uuid
+  topic       String
+  eventType   String    @map("event_type")
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  sentAt      DateTime? @map("sent_at")
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
+
+model ProcessedEvent {
+  eventId     String   @map("event_id") @db.Uuid
+  consumer    String
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer])
+  @@map("processed_events")
+}
+
+model IdempotencyKey {
+  key          String
+  scope        String
+  requestHash  String   @map("request_hash")
+  statusCode   Int      @map("status_code")
+  responseBody Json     @map("response_body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@id([key, scope])
+  @@map("idempotency_keys")
+}
