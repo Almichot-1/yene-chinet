@@ -26,8 +26,20 @@ the scaffold. M1 adds each teammate in Settings → Collaborators → Add people
 accepts the e-mail invite.
 
 Branch protection on a private repo needs GitHub Pro, so it is not switched on. The team rule
-applies anyway: **nobody pushes to `main` directly**. Everything goes through a pull request that
+applies anyway: **nobody pushes to `dev` or `main` directly**. Everything goes through a pull request that
 the reviewer approves and that has green CI.
+
+## Branches
+
+```
+feature/<name> ──PR──► dev  (integration: every member merges here, CI runs on each PR and push)
+                        │
+                        └──PR──► main  (stable release for the project manager and the submission)
+```
+
+- **`dev` is the default branch**, so new pull requests target it automatically.
+- Create every feature branch from `dev`, and open every PR into `dev`.
+- Only M1 opens the final `dev → main` PR, after the whole system passes on `dev` (step 4).
 
 ## Step 0 — M1 creates the repository (once) — DONE
 
@@ -67,10 +79,10 @@ unzip ~/Downloads/student-N.zip -d /tmp/pkg      # N = your member number
 ```
 
 For every feature below: create the branch, copy your folder in, make the commits listed, push,
-open a PR to `main`, ask your reviewer, and merge when CI is green.
+open a PR to **`dev`**, ask your reviewer, and merge when CI is green.
 
 ```bash
-git checkout main && git pull
+git checkout dev && git pull
 git checkout -b feature/<name>
 cp -r /tmp/pkg/student-N/services/<service> services/       # or apps/<app> into apps/
 # ...commits below...
@@ -83,7 +95,7 @@ Commit messages: `feat(<service>): …`, `test(<service>): …`, `docs(<service>
 
 ## Step 2 — merge order
 
-Services build independently once the shared packages are on `main`, so only the first two steps
+Services build independently once the shared packages are on `dev`, so only the first two steps
 are strict.
 
 1. M1 scaffold (step 0)
@@ -91,7 +103,7 @@ are strict.
 3. In parallel: M1 identity + gateway, M3 order, M4 payment, M5 trip + notification, M2 supply + customer
 4. Then: M3 matching, M1 fleet, M4 admin, M5 realtime-gateway
 5. Last: apps (M2 mobile apps, M4 admin-web, M1 fleet-web)
-6. M1 checks the merged `main` (step 4)
+6. M1 checks the merged `dev`, then opens the release PR `dev → main` (step 4)
 
 ---
 
@@ -176,15 +188,21 @@ Copy the whole folder first, then `git add` the parts in this order. **Always fi
 
 ---
 
-## Step 4 — M1 checks the merged `main`
+## Step 4 — M1 checks `dev`, then releases to `main`
 
 ```bash
-git checkout main && git pull
+git checkout dev && git pull
 pnpm install && pnpm run build:packages && pnpm run prisma:generate && pnpm run build && pnpm test
 docker compose up -d --build && python3 infra/e2e/order_flow.py     # must print E2E ORDER FLOW PASSED
 ```
 
-Tag the result: `git tag v1.0.0 && git push --tags`.
+Then release:
+
+```bash
+gh pr create --base main --head dev --title "Release v1.0.0" --body "All services merged and checked on dev"
+# after the reviewer approves and CI is green: merge on GitHub, then
+git checkout main && git pull && git tag v1.0.0 && git push --tags
+```
 
 ## Rules for every PR
 
