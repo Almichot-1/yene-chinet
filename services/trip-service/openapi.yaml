@@ -1,0 +1,606 @@
+openapi: 3.1.0
+info:
+  title: Yene-Chinet Trip and Tracking Service
+  version: 1.0.0
+  description: |
+    Trip execution, live tracking, proof of pickup/delivery, handover confirmations and reviews
+    (design 5.9). Public paths are reached through the API Gateway under `/api/v1`.
+    `/internal/*` routes need a service token and are not exposed by the gateway.
+    Success body: `{ success: true, data, message?, meta? }`. Errors: `{ error: { code, message, details?, requestId } }`.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Through the API Gateway
+  - url: http://localhost:3070
+    description: Service (internal network)
+security:
+  - bearer: []
+tags:
+  - name: trips
+  - name: tracking
+  - name: reviews
+  - name: admin
+  - name: fleet
+  - name: internal
+  - name: health
+paths:
+  /trips/me:
+    get:
+      tags: [trips]
+      summary: Driver's own trips (old GET /trips/my)
+      parameters:
+        - { name: status, in: query, schema: { type: string }, description: "active | scheduled | design statuses or old lowercase values, comma separated" }
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200': { $ref: '#/components/responses/TripPage' }
+        '403': { $ref: '#/components/responses/Error' }
+  /trips/by-order/{orderId}:
+    get:
+      tags: [trips]
+      summary: Latest trip of an order (order owner, driver, admin, fleet)
+      parameters: [{ name: orderId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '404': { $ref: '#/components/responses/Error' }
+  /trips/{id}:
+    get:
+      tags: [trips]
+      summary: Trip detail (Owner, Driver, Admin, Fleet)
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /trips/{id}/activate:
+    post:
+      tags: [trips]
+      summary: Start the trip (ASSIGNED → DRIVER_EN_ROUTE). Scheduled trips not earlier than 30 min before pickup.
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [trips]
+      summary: Same as POST (old app path)
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+  /trips/{id}/arrive-pickup:
+    post:
+      tags: [trips]
+      summary: Mark arrival (GPS must be within ARRIVAL_RADIUS_METERS of the pickup)
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Position' }
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '422': { description: TOO_FAR_FROM_PICKUP or INVALID_TRIP_STATE, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /trips/{id}/pickup:
+    post:
+      tags: [trips]
+      summary: Pickup proof (photo IDs, item check, notes). Status PICKED_UP until the customer confirms or 10-min auto-confirm.
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [photoIds]
+              properties:
+                photoIds: { type: array, minItems: 1, maxItems: 5, items: { type: string }, description: "storage keys from POST /trips/{id}/uploads" }
+                itemCheck: { type: object, additionalProperties: true }
+                notes: { type: string, maxLength: 1000 }
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '400': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /trips/{id}/location:
+    post:
+      tags: [tracking]
+      summary: Append locations (batch). Pushes trip.location to order:{orderId} and dispatch.
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [points]
+              properties:
+                points:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items: { $ref: '#/components/schemas/LocationPoint' }
+      responses:
+        '200':
+          description: Latest live location with ETA
+          content: { application/json: { schema: { $ref: '#/components/schemas/LiveLocationEnvelope' } } }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [tracking]
+      summary: Latest driver location for the trip (old feature)
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      responses:
+        '200': { content: { application/json: { schema: { $ref: '#/components/schemas/LiveLocationEnvelope' } } }, description: OK }
+        '404': { $ref: '#/components/responses/Error' }
+  /trips/{id}/route:
+    get:
+      tags: [tracking]
+      summary: Route polyline (OSRM, haversine fallback) and traversed leg (old feature)
+      parameters:
+        - { $ref: '#/components/parameters/tripId' }
+        - { name: originLat, in: query, schema: { type: number } }
+        - { name: originLng, in: query, schema: { type: number } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      polyline: { type: array, items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 } }
+                      distanceKm: { type: number }
+                      durationMin: { type: integer }
+                      source: { type: string, enum: [osrm_driving, haversine_fallback] }
+                      traversedPolyline: { type: array, items: { type: array, items: { type: number } } }
+                      traversedSource: { type: string, enum: [osrm_driving, haversine_fallback] }
+  /trips/{id}/arrive-dropoff:
+    post:
+      tags: [trips]
+      summary: Mark arrival at drop-off
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        content: { application/json: { schema: { $ref: '#/components/schemas/Position' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '422': { $ref: '#/components/responses/Error' }
+  /trips/{id}/deliver:
+    post:
+      tags: [trips]
+      summary: Delivery proof (photo IDs, receiver name, signature photo). DELIVERED after customer confirm or 10-min auto-confirm.
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [photoIds]
+              properties:
+                photoIds: { type: array, minItems: 1, maxItems: 5, items: { type: string } }
+                receiverName: { type: string, maxLength: 120 }
+                signaturePhotoId: { type: string }
+                notes: { type: string, maxLength: 1000 }
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '422': { $ref: '#/components/responses/Error' }
+  /trips/{id}/cancel:
+    post:
+      tags: [trips]
+      summary: Cancel with reason (driver only before pickup; admin after pickup marks FAILED)
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 3, maxLength: 500 } } }
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { description: USE_DISPUTE after pickup, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /trips/{id}/uploads:
+    post:
+      tags: [trips]
+      summary: Pre-signed upload URL for a proof photo (storage-kit, bucket yc-proofs)
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contentType, sizeBytes]
+              properties:
+                contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+                sizeBytes: { type: integer, maximum: 5242880 }
+                purpose: { type: string, enum: [PICKUP, DELIVERY, SIGNATURE] }
+      responses:
+        '201':
+          description: PUT the file to uploadUrl with the given headers, then send photoId in pickup/deliver
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      photoId: { type: string }
+                      key: { type: string }
+                      uploadUrl: { type: string }
+                      method: { type: string, enum: [PUT] }
+                      headers: { type: object, additionalProperties: { type: string } }
+                      expiresAt: { type: string, format: date-time }
+  /trips/{id}/photos:
+    get:
+      tags: [trips]
+      summary: Proof photos with short-lived download URLs
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      pickup: { type: array, items: { $ref: '#/components/schemas/Photo' } }
+                      delivery: { type: array, items: { $ref: '#/components/schemas/Photo' } }
+                      signature: { type: array, items: { $ref: '#/components/schemas/Photo' } }
+  /reviews:
+    post:
+      tags: [reviews]
+      summary: Rate a delivered/completed trip (1–5 stars, comment, tags). One review per side per trip.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tripId, rating]
+              properties:
+                tripId: { type: string, format: uuid }
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                comment: { type: string, maxLength: 1000 }
+                tags: { type: array, items: { type: string }, maxItems: 10 }
+                punctualityRating: { type: integer, minimum: 1, maximum: 5 }
+                cargoSafetyRating: { type: integer, minimum: 1, maximum: 5 }
+      responses:
+        '201': { content: { application/json: { schema: { $ref: '#/components/schemas/ReviewEnvelope' } } }, description: Created }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /reviews/me:
+    get:
+      tags: [reviews]
+      summary: Own reviews (given, received, summary)
+      responses: { '200': { description: OK } }
+  /reviews/driver/{id}:
+    get:
+      tags: [reviews]
+      summary: Driver rating summary
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { content: { application/json: { schema: { $ref: '#/components/schemas/SummaryEnvelope' } } }, description: OK } }
+  /reviews/user/{userId}:
+    get:
+      tags: [reviews]
+      summary: Reviews received by a user (old feature)
+      parameters: [{ name: userId, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/page' }, { $ref: '#/components/parameters/limit' }]
+      responses: { '200': { description: OK } }
+  /reviews/user/{userId}/summary:
+    get:
+      tags: [reviews]
+      summary: Rating summary of a user (old feature)
+      parameters: [{ name: userId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { content: { application/json: { schema: { $ref: '#/components/schemas/SummaryEnvelope' } } }, description: OK } }
+  /reviews/trip/{tripId}:
+    get:
+      tags: [reviews]
+      summary: Reviews of a trip (parties and admins)
+      parameters: [{ name: tripId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: OK } }
+  /admin/trips:
+    get:
+      tags: [admin]
+      summary: Trips for the dispatch map (default status=active)
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: driverId, in: query, schema: { type: string, format: uuid } }
+        - { name: orderId, in: query, schema: { type: string, format: uuid } }
+        - { name: orgId, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+      responses: { '200': { $ref: '#/components/responses/TripPage' } }
+  /admin/trips/{id}:
+    get:
+      tags: [admin]
+      summary: Trip detail for admins
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      responses: { '200': { $ref: '#/components/responses/Trip' } }
+  /admin/reviews:
+    get:
+      tags: [admin]
+      summary: Moderate reviews
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [VISIBLE, FLAGGED, HIDDEN] } }
+        - { name: reviewedUserId, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+      responses: { '200': { description: OK } }
+  /admin/reviews/{id}/flag:
+    post:
+      tags: [admin]
+      summary: Hide, flag or restore a review (recomputes the driver rating)
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                action: { type: string, enum: [HIDE, FLAG, RESTORE], default: HIDE }
+                reason: { type: string, minLength: 3 }
+      responses: { '200': { content: { application/json: { schema: { $ref: '#/components/schemas/ReviewEnvelope' } } }, description: OK } }
+  /fleet/orgs/{orgId}/trips:
+    get:
+      tags: [fleet]
+      summary: Org trips and KPIs (orgId must match the token)
+      parameters:
+        - { name: orgId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/page'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data: { type: array, items: { $ref: '#/components/schemas/Trip' } }
+                  meta: { $ref: '#/components/schemas/PageMeta' }
+                  kpis:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      active: { type: integer }
+                      delivered: { type: integer }
+                      cancelled: { type: integer }
+                      failed: { type: integer }
+                      byStatus: { type: object, additionalProperties: { type: integer } }
+        '403': { $ref: '#/components/responses/Error' }
+  /internal/trips/by-order/{orderId}:
+    get:
+      tags: [internal]
+      security: [{ serviceToken: [] }]
+      parameters: [{ name: orderId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { $ref: '#/components/responses/Trip' }, '404': { $ref: '#/components/responses/Error' } }
+  /internal/trips/{id}:
+    get:
+      tags: [internal]
+      security: [{ serviceToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      responses: { '200': { $ref: '#/components/responses/Trip' } }
+  /internal/trips/{id}/confirmations:
+    post:
+      tags: [internal]
+      security: [{ serviceToken: [] }]
+      summary: Customer/admin handover confirmation (forwarded by order-service). Idempotent.
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stage]
+              properties:
+                stage: { type: string, enum: [PICKUP, DELIVERY] }
+                by: { type: string, enum: [CUSTOMER, ADMIN], default: CUSTOMER }
+                actorId: { type: string, format: uuid }
+      responses:
+        '200': { $ref: '#/components/responses/Trip' }
+        '422': { description: PROOF_NOT_SUBMITTED / INVALID_TRIP_STATE, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /internal/trips/{id}/cancel:
+    post:
+      tags: [internal]
+      security: [{ serviceToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/tripId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+                actorId: { type: string, format: uuid }
+                actorRole: { type: string }
+      responses: { '200': { $ref: '#/components/responses/Trip' } }
+  /internal/trips/active:
+    get:
+      tags: [internal]
+      security: [{ serviceToken: [] }]
+      summary: Active trips for the dispatch map
+      responses: { '200': { description: OK } }
+  /internal/trips/stats:
+    get:
+      tags: [internal]
+      security: [{ serviceToken: [] }]
+      summary: Counts for the admin dashboard
+      responses: { '200': { description: OK } }
+  /health/live:
+    get: { tags: [health], security: [], responses: { '200': { description: alive } } }
+  /health/ready:
+    get: { tags: [health], security: [], responses: { '200': { description: DB and Kafka ready }, '503': { description: not ready } } }
+  /metrics:
+    get: { tags: [health], security: [], responses: { '200': { description: Prometheus metrics } } }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceToken: { type: http, scheme: bearer, description: Short-lived HS256 service token (audience trip-service) }
+  parameters:
+    tripId: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+  responses:
+    Trip:
+      description: OK
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean }
+              message: { type: string }
+              data: { $ref: '#/components/schemas/Trip' }
+    TripPage:
+      description: OK
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              success: { type: boolean }
+              data: { type: array, items: { $ref: '#/components/schemas/Trip' } }
+              meta: { $ref: '#/components/schemas/PageMeta' }
+    Error:
+      description: Error in the standard format
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: INVALID_TRIP_STATE }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+            requestId: { type: string }
+    PageMeta:
+      type: object
+      properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer } }
+    Position:
+      type: object
+      properties: { lat: { type: number }, lng: { type: number } }
+    LocationPoint:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: { type: number }
+        lng: { type: number }
+        heading: { type: number }
+        speedKmh: { type: number }
+        accuracy: { type: number }
+        recordedAt: { type: string, format: date-time }
+    LiveLocationEnvelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            tripId: { type: string }
+            driverId: { type: string }
+            lat: { type: number }
+            lng: { type: number }
+            heading: { type: [number, 'null'] }
+            speedKmh: { type: [number, 'null'] }
+            etaMinutes: { type: [integer, 'null'] }
+            at: { type: string, format: date-time }
+    Address:
+      type: object
+      properties:
+        lat: { type: number }
+        lng: { type: number }
+        label: { type: [string, 'null'] }
+        addressLine1: { type: [string, 'null'] }
+        city: { type: [string, 'null'] }
+        region: { type: [string, 'null'] }
+    Trip:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        shipmentId: { type: string, format: uuid, description: same as orderId (old field) }
+        requestNo: { type: [string, 'null'] }
+        status: { type: string, enum: [ASSIGNED, DRIVER_EN_ROUTE, ARRIVED_PICKUP, PICKED_UP, IN_TRANSIT, ARRIVED_DROPOFF, DELIVERED, CANCELLED, FAILED] }
+        driverId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        customerName: { type: [string, 'null'] }
+        vehicleId: { type: [string, 'null'] }
+        orgId: { type: [string, 'null'] }
+        scheduleType: { type: [string, 'null'] }
+        scheduledPickupAt: { type: [string, 'null'], format: date-time }
+        pickup: { $ref: '#/components/schemas/Address' }
+        dropoff: { $ref: '#/components/schemas/Address' }
+        cargoType: { type: [string, 'null'] }
+        weightKg: { type: [number, 'null'] }
+        distanceKm: { type: [number, 'null'] }
+        driverEarningSantim: { type: [integer, 'null'] }
+        totalSantim: { type: [integer, 'null'] }
+        currency: { type: string, enum: [ETB] }
+        awaitingPickupConfirmation: { type: boolean }
+        awaitingDeliveryConfirmation: { type: boolean }
+        pickupAutoConfirmed: { type: boolean }
+        deliveryAutoConfirmed: { type: boolean }
+        customerConfirmed: { type: boolean }
+        receiverName: { type: [string, 'null'] }
+        lastLocation: { type: [object, 'null'] }
+        etaMinutes: { type: [integer, 'null'] }
+        startedAt: { type: [string, 'null'], format: date-time }
+        pickedUpAt: { type: [string, 'null'], format: date-time }
+        pickupConfirmedAt: { type: [string, 'null'], format: date-time }
+        deliveryProofAt: { type: [string, 'null'], format: date-time }
+        deliveryConfirmedAt: { type: [string, 'null'], format: date-time }
+        deliveredAt: { type: [string, 'null'], format: date-time }
+        cancelledBy: { type: [string, 'null'] }
+        cancelReason: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+    Photo:
+      type: object
+      properties:
+        id: { type: string }
+        stage: { type: string, enum: [PICKUP, DELIVERY, SIGNATURE] }
+        fileKey: { type: string }
+        url: { type: [string, 'null'], description: short-lived signed URL }
+        createdAt: { type: string, format: date-time }
+    Review:
+      type: object
+      properties:
+        id: { type: string }
+        tripId: { type: string }
+        orderId: { type: string }
+        reviewerId: { type: string }
+        reviewerRole: { type: string, enum: [CUSTOMER, DRIVER] }
+        reviewedUserId: { type: string }
+        rating: { type: integer }
+        comment: { type: [string, 'null'] }
+        tags: { type: array, items: { type: string } }
+        status: { type: string, enum: [VISIBLE, FLAGGED, HIDDEN] }
+        createdAt: { type: string, format: date-time }
+    ReviewEnvelope:
+      type: object
+      properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Review' } }
+    SummaryEnvelope:
+      type: object
+      properties:
+        success: { type: boolean }
+        data:
+          type: object
+          properties:
+            ratingAvg: { type: number }
+            ratingCount: { type: integer }
+            distribution: { type: object, additionalProperties: { type: integer } }
