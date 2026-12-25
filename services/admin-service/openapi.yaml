@@ -1,0 +1,428 @@
+openapi: 3.1.0
+info:
+  title: Admin and Trust Service
+  version: 1.0.0
+  description: >
+    Back office, audit trail, dispute case management and exports (design 5.12).
+    Public paths are under the gateway prefix /api/v1. Money is integer santim with currency ETB.
+    Errors use { error: { code, message, details, requestId } }.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Through the API Gateway
+  - url: http://localhost:3100
+    description: Direct (cluster-internal)
+security:
+  - bearerAuth: []
+tags:
+  - name: Disputes (parties)
+  - name: Disputes (admin)
+  - name: Back office
+  - name: Audit
+  - name: Internal
+paths:
+  /disputes:
+    post:
+      tags: [Disputes (parties)]
+      summary: Open a dispute (Customer, Driver)
+      description: >
+        Allowed when the order is PICKED_UP, IN_TRANSIT, DELIVERED (within 48 hours of delivery) or DISPUTED,
+        and the caller is the order's customer or driver. One open dispute per opener per order.
+        Publishes admin.dispute_opened.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKeyRequired' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenDisputeRequest' }
+      responses:
+        '201': { description: Dispute opened, content: { application/json: { schema: { $ref: '#/components/schemas/DisputeEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '410': { description: Dispute window closed (DISPUTE_WINDOW_CLOSED), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { $ref: '#/components/responses/Error' }
+  /disputes/reasons:
+    get:
+      tags: [Disputes (parties)]
+      summary: Active dispute reason codes (payment, service, damage, other)
+      responses:
+        '200': { description: OK }
+  /disputes/me:
+    get:
+      tags: [Disputes (parties)]
+      summary: Own disputes (Customer, Driver)
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/Limit' }, { name: status, in: query, schema: { type: string } }]
+      responses:
+        '200': { description: Paged list, content: { application/json: { schema: { $ref: '#/components/schemas/DisputePage' } } } }
+  /disputes/uploads:
+    post:
+      tags: [Disputes (parties)]
+      summary: Pre-signed upload URL for evidence before the dispute exists
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UploadRequest' } } } }
+      responses:
+        '201': { description: Pre-signed PUT URL, content: { application/json: { schema: { $ref: '#/components/schemas/PresignedUpload' } } } }
+  /disputes/{id}:
+    get:
+      tags: [Disputes (parties)]
+      summary: Dispute detail and message thread (Owner, Admin). Evidence has short-lived signed URLs.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DisputeEnvelope' } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /disputes/{id}/messages:
+    post:
+      tags: [Disputes (parties)]
+      summary: Add a message or evidence (Owner, Admin)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                body: { type: string, maxLength: 4000 }
+                evidenceFileIds: { type: array, items: { type: string }, maxItems: 10 }
+      responses:
+        '201': { description: Message added }
+        '422': { $ref: '#/components/responses/Error' }
+  /disputes/{id}/uploads:
+    post:
+      tags: [Disputes (parties)]
+      summary: Pre-signed upload URL for evidence on an existing dispute
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UploadRequest' } } } }
+      responses:
+        '201': { description: Pre-signed PUT URL, content: { application/json: { schema: { $ref: '#/components/schemas/PresignedUpload' } } } }
+  /admin/disputes:
+    get:
+      tags: [Disputes (admin)]
+      summary: Case queue with filters (Admin)
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: status, in: query, schema: { type: string, description: 'OPEN | ASSIGNED | ESCALATED | RESOLVED | CLOSED (old values open/investigating/resolved/rejected accepted)' } }
+        - { name: complainant, in: query, schema: { type: string, enum: [customer, driver] } }
+        - { name: orderId, in: query, schema: { type: string, format: uuid } }
+        - { name: assignedToId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Paged list, content: { application/json: { schema: { $ref: '#/components/schemas/DisputePage' } } } }
+  /admin/disputes/{id}:
+    get:
+      tags: [Disputes (admin)]
+      summary: Dispute detail (Admin)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: OK } }
+    patch:
+      tags: [Disputes (admin)]
+      summary: Old status update (kept). investigating → assign to caller; resolved/rejected → resolve with CLOSE.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string }
+                resolutionNotes: { type: string }
+      responses: { '200': { description: OK } }
+  /admin/disputes/{id}/assign:
+    post:
+      tags: [Disputes (admin)]
+      summary: Assign to an admin (default the caller). Audited.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { adminId: { type: string, format: uuid }, reason: { type: string } } }
+      responses: { '200': { description: OK } }
+  /admin/disputes/{id}/resolve:
+    post:
+      tags: [Disputes (admin)]
+      summary: Resolve (REFUND_CUSTOMER, PAY_DRIVER, PARTIAL, CLOSE). Publishes admin.dispute_resolved.
+      description: >
+        REFUND_CUSTOMER defaults refundSantim to the order total and driverAdjustmentSantim to minus the driver earning.
+        PARTIAL needs 0 < refundSantim < total. PAY_DRIVER and CLOSE never refund. Escalated disputes need SUPER_ADMIN.
+        CLOSE ends in status CLOSED, the others in RESOLVED.
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKeyOptional' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResolveRequest' }
+      responses:
+        '200': { description: Resolved }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /admin/disputes/{id}/escalate:
+    post:
+      tags: [Disputes (admin)]
+      summary: Escalate to Super Admin. Audited (sensitive).
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } } }
+      responses: { '200': { description: OK }, '409': { $ref: '#/components/responses/Error' } }
+  /admin/dashboard/summary:
+    get:
+      tags: [Back office]
+      summary: Counts from short-lived snapshots
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      activeOrders: { type: integer }
+                      onlineDrivers: { type: integer }
+                      todayRevenueSantim: { type: integer }
+                      openDisputes: { type: integer }
+                      currency: { type: string, const: ETB }
+                      sources: { type: object, additionalProperties: { type: string, enum: [up, unavailable] } }
+                      computedAt: { type: string, format: date-time }
+  /admin/analytics/overview:
+    get:
+      tags: [Back office]
+      summary: Old overview (fleet, operations, financials in santim, pendingActions)
+      responses: { '200': { description: OK } }
+  /admin/analytics/revenue:
+    get:
+      tags: [Back office]
+      summary: Old revenue series (daily, from Payment and Wallet)
+      parameters: [{ name: range, in: query, schema: { type: string, enum: ['7d', '30d', '90d', '1y'], default: '30d' } }]
+      responses: { '200': { description: '{ range, currency, totalRevenueSantim, dataPoints[{date, grossRevenueSantim, netPlatformFeeSantim, tripCount}] }' } }
+  /admin/dispatch/map:
+    get:
+      tags: [Back office]
+      summary: Online drivers with position and active trips (Supply + Trip)
+      responses: { '200': { description: '{ drivers[{driverId, lat, lng, heading, isOnline, activeTripId, updatedAt}], activeTrips[], generatedAt }' } }
+  /admin/fleet/live:
+    get:
+      tags: [Back office]
+      summary: Old live fleet list (same drivers array as dispatch/map)
+      responses: { '200': { description: OK } }
+  /admin/ws/fleet:
+    get:
+      tags: [Back office]
+      summary: Old endpoint describing how to join live dispatch updates on the Realtime Gateway
+      responses: { '200': { description: OK } }
+  /admin/users:
+    get:
+      tags: [Back office]
+      summary: Search users across roles (Identity)
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+      responses: { '200': { description: Paged list } }
+  /admin/users/{id}:
+    get:
+      tags: [Back office]
+      summary: Account with owner-side profile (customer, driver or organization) and dispute count
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses: { '200': { description: OK }, '404': { $ref: '#/components/responses/Error' } }
+  /admin/audit-logs:
+    get:
+      tags: [Audit]
+      summary: Filter by actor, action, entity, date. ADMIN sees non-sensitive rows; SUPER_ADMIN sees all.
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { name: actorId, in: query, schema: { type: string, format: uuid } }
+        - { name: action, in: query, schema: { type: string } }
+        - { name: entityType, in: query, schema: { type: string } }
+        - { name: entityId, in: query, schema: { type: string } }
+        - { name: source, in: query, schema: { type: string, enum: [ADMIN_ACTION, EVENT] } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: search, in: query, schema: { type: string } }
+      responses: { '200': { description: Paged list } }
+  /admin/exports:
+    post:
+      tags: [Back office]
+      summary: Create a CSV or XLSX export job (audited, sensitive)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [entity]
+              properties:
+                entity: { type: string, enum: [users, drivers, requests, orders, trips, transactions, disputes, audit-logs] }
+                format: { type: string, enum: [csv, xlsx], default: csv }
+                filters: { type: object }
+      responses: { '201': { description: Job created (status PENDING) } }
+  /admin/exports/{id}:
+    get:
+      tags: [Back office]
+      summary: Job status and a short-lived download URL. Old form /admin/exports/{entity}?format=csv streams the file.
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }, { name: format, in: query, schema: { type: string, enum: [csv, xlsx] } }]
+      responses:
+        '200':
+          description: Job (JSON) or file (text/csv, xlsx)
+  /admin/settings:
+    get:
+      tags: [Back office]
+      summary: Read settings and feature flags
+      responses: { '200': { description: OK } }
+    put:
+      tags: [Back office]
+      summary: Change settings (Super Admin, audited). Flat setting keys plus optional featureFlags object.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SettingsUpdate' } } } }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' } }
+    patch:
+      tags: [Back office]
+      summary: Old alias of PUT (same rules)
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/SettingsUpdate' } } } }
+      responses: { '200': { description: OK } }
+  /admin/broadcast:
+    post:
+      tags: [Back office]
+      summary: Send a broadcast through the Notification Service (audited)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, body]
+              properties:
+                title: { type: string }
+                body: { type: string }
+                role: { type: string }
+                targetUserId: { type: string, format: uuid }
+                city: { type: string }
+                orgId: { type: string, format: uuid }
+                channels: { type: array, items: { type: string, enum: [in_app, push, sms, email] } }
+      responses: { '200': { description: Broadcast queued }, '503': { $ref: '#/components/responses/Error' } }
+  /internal/disputes/by-order/{orderId}:
+    get:
+      tags: [Internal]
+      summary: Disputes of an order (service token)
+      security: [{ serviceToken: [] }]
+      parameters: [{ name: orderId, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses: { '200': { description: OK } }
+  /internal/disputes/stats:
+    get:
+      tags: [Internal]
+      summary: Open dispute count (service token)
+      security: [{ serviceToken: [] }]
+      responses: { '200': { description: OK } }
+  /health/live:
+    get: { tags: [Internal], security: [], summary: Liveness, responses: { '200': { description: OK } } }
+  /health/ready:
+    get: { tags: [Internal], security: [], summary: Readiness (database, kafka), responses: { '200': { description: OK }, '503': { description: Not ready } } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceToken: { type: http, scheme: bearer, bearerFormat: JWT, description: Short-lived HS256 service token, audience admin-service }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    IdempotencyKeyRequired: { name: Idempotency-Key, in: header, required: true, schema: { type: string, maxLength: 200 } }
+    IdempotencyKeyOptional: { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 200 } }
+  responses:
+    Error:
+      description: Error in the design format
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object }
+            requestId: { type: string }
+    OpenDisputeRequest:
+      type: object
+      required: [reason]
+      properties:
+        orderId: { type: string, format: uuid }
+        tripId: { type: string, format: uuid, description: Accepted instead of orderId (old apps) }
+        reason: { type: string, enum: [payment, service, damage, other] }
+        note: { type: string, maxLength: 2000 }
+        evidenceFileIds: { type: array, items: { type: string }, maxItems: 10 }
+    ResolveRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [REFUND_CUSTOMER, PAY_DRIVER, PARTIAL, CLOSE] }
+        refundSantim: { type: integer, minimum: 0 }
+        driverAdjustmentSantim: { type: integer, description: Negative reduces the driver earning }
+        notes: { type: string }
+    Dispute:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        tripId: { type: [string, 'null'], format: uuid }
+        customerId: { type: [string, 'null'] }
+        driverId: { type: [string, 'null'] }
+        openedById: { type: string }
+        openedByRole: { type: string, enum: [CUSTOMER, DRIVER] }
+        reason: { type: string }
+        description: { type: [string, 'null'] }
+        status: { type: string, enum: [OPEN, ASSIGNED, ESCALATED, RESOLVED, CLOSED] }
+        orderTotalSantim: { type: [integer, 'null'] }
+        currency: { type: string, const: ETB }
+        assignedToId: { type: [string, 'null'] }
+        resolution:
+          type: [object, 'null']
+          properties:
+            decision: { type: string }
+            refundSantim: { type: integer }
+            driverAdjustmentSantim: { type: integer }
+            notes: { type: [string, 'null'] }
+            resolvedById: { type: string }
+        createdAt: { type: string, format: date-time }
+    DisputeEnvelope:
+      type: object
+      properties: { success: { type: boolean }, data: { $ref: '#/components/schemas/Dispute' }, message: { type: string } }
+    DisputePage:
+      type: object
+      properties:
+        success: { type: boolean }
+        data: { type: array, items: { $ref: '#/components/schemas/Dispute' } }
+        meta: { type: object, properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer } } }
+    UploadRequest:
+      type: object
+      required: [contentType, sizeBytes]
+      properties:
+        contentType: { type: string, enum: [image/jpeg, image/png, image/webp, application/pdf] }
+        sizeBytes: { type: integer, maximum: 10485760 }
+    PresignedUpload:
+      type: object
+      properties:
+        fileId: { type: string }
+        key: { type: string, description: Send this as an evidenceFileIds item }
+        uploadUrl: { type: string }
+        method: { type: string, const: PUT }
+        headers: { type: object }
+        expiresAt: { type: string, format: date-time }
+    SettingsUpdate:
+      type: object
+      properties:
+        platformServiceFeePercentage: { type: number, minimum: 0, maximum: 100 }
+        maxMatchingRadiusKm: { type: number, minimum: 1, maximum: 200 }
+        driverCancellationPenaltySantim: { type: integer, minimum: 0 }
+        otpExpiryMinutes: { type: integer, minimum: 1, maximum: 60 }
+        disputeWindowHours: { type: integer, minimum: 1, maximum: 720 }
+        unpaidOrderTimeoutMinutes: { type: integer, minimum: 5, maximum: 1440 }
+        featureFlags: { type: object, additionalProperties: { type: boolean } }
