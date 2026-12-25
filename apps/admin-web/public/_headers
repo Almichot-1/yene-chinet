@@ -1,0 +1,6 @@
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.openstreetmap.org https://tile.openstreetmap.org https://i.ibb.co; connect-src 'self' https://yene-chinet-backend.onrender.com https://yene-chinet-backend-loj0.onrender.com wss://yene-chinet-backend.onrender.com wss://yene-chinet-backend-loj0.onrender.com http://localhost:* ws://localhost:*; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: geolocation=(), camera=(), microphone=()
