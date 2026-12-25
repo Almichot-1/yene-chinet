@@ -1,0 +1,558 @@
+openapi: 3.1.0
+info:
+  title: Yene-Chinet Matching Service
+  version: 1.0.0
+  description: |
+    Finds the best available drivers for an order and sends offers (design Section 5.8).
+    Public paths are served through the API Gateway under `/api/v1` (e.g. `/api/v1/offers/me`).
+    `/internal/*` is reachable only inside the cluster with a service token.
+
+    Events published (outbox, topic `yc.matching.events`): `matching.offer_created`,
+    `matching.offer_accepted`, `matching.offer_rejected`, `matching.offer_exhausted`.
+    Events consumed: `order.matching_requested`, `order.cancelled`, `trip.delivered`,
+    `trip.cancelled`, `review.created`, `rating.updated`.
+    Realtime (via realtime-gateway): `offer.new`, `offer.cancelled` to room `driver:{driverId}`.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Through the API Gateway
+  - url: http://localhost:3060
+    description: Direct (inside the cluster)
+security:
+  - bearerAuth: []
+tags:
+  - name: Offers
+  - name: Customer
+  - name: Admin
+  - name: Internal
+  - name: Health
+paths:
+  /offers/me:
+    get:
+      tags: [Offers]
+      summary: Current active offers of the driver
+      description: Role DRIVER. PENDING offers that have not expired.
+      responses:
+        '200':
+          description: Active offers
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/Offer' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /offers:
+    get:
+      tags: [Offers]
+      summary: Driver offer history (paged)
+      description: Role DRIVER. Old `/matching/offers`. `status` accepts design values or the old app values (pending, accepted, rejected, expired, withdrawn), comma separated.
+      parameters:
+        - { name: status, in: query, schema: { type: string, example: 'accepted' } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Paged offers
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/Offer' } }
+                      meta: { $ref: '#/components/schemas/PageMeta' }
+  /offers/{id}:
+    get:
+      tags: [Offers]
+      summary: One offer
+      description: The offered driver, the order's customer, or an admin.
+      parameters: [{ $ref: '#/components/parameters/OfferId' }]
+      responses:
+        '200':
+          description: Offer
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties: { data: { $ref: '#/components/schemas/Offer' } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /offers/{id}/accept:
+    post:
+      tags: [Offers]
+      summary: Accept an offer (idempotent, first accept wins)
+      description: |
+        Role DRIVER. Requires `Idempotency-Key`. Uses a Redis lock plus a database unique index on one
+        ACCEPTED offer per order. Other offers of the order become CANCELLED. Publishes `matching.offer_accepted`.
+        Accepting again with the same driver returns the accepted offer.
+      parameters:
+        - { $ref: '#/components/parameters/OfferId' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '200':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties: { data: { $ref: '#/components/schemas/Offer' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: OFFER_ALREADY_TAKEN, OFFER_EXPIRED, OFFER_NOT_ACTIVE, IDEMPOTENCY_KEY_REUSED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error: { code: OFFER_ALREADY_TAKEN, message: This offer was accepted by another driver., details: { offerId: off_123 }, requestId: req_4b1e9c }
+  /offers/{id}/reject:
+    post:
+      tags: [Offers]
+      summary: Reject an offer with a reason
+      description: Role DRIVER. Publishes `matching.offer_rejected`. When the batch has no pending offers left, the next batch starts.
+      parameters: [{ $ref: '#/components/parameters/OfferId' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { reason: { type: string, maxLength: 300 } }
+      responses:
+        '200':
+          description: Rejected
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties: { data: { $ref: '#/components/schemas/Offer' } }
+        '409': { $ref: '#/components/responses/Error' }
+  /offers/orders/{orderId}/eligible-drivers:
+    get:
+      tags: [Customer]
+      summary: Eligible online drivers near the pickup (customer picks a driver)
+      description: Old `/matching/{shipmentId}/eligible-drivers`. Roles CUSTOMER (order owner) or ADMIN. Order must be SEARCHING.
+      parameters: [{ $ref: '#/components/parameters/OrderId' }]
+      responses:
+        '200':
+          description: Drivers nearest first
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/EligibleDriver' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /offers/orders/{orderId}/select-driver:
+    post:
+      tags: [Customer]
+      summary: Send an offer to the driver the customer chose
+      description: Old `/matching/{shipmentId}/select-driver`. Order must be SEARCHING and owned by the caller. `Idempotency-Key` optional.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/IdempotencyKeyOptional' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [driverUserId]
+              properties: { driverUserId: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Offer sent
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          offerId: { type: string, format: uuid }
+                          offer: { $ref: '#/components/schemas/Offer' }
+        '409': { description: 'DRIVER_BUSY, DRIVER_ALREADY_OFFERED', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'INVALID_ORDER_STATE, DRIVER_NOT_ELIGIBLE', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /offers/orders/{orderId}/status:
+    get:
+      tags: [Customer]
+      summary: Matching status of an order
+      description: Old `/matching/{shipmentId}/status`. Order owner or ADMIN.
+      parameters: [{ $ref: '#/components/parameters/OrderId' }]
+      responses:
+        '200':
+          description: Latest match run
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties: { data: { $ref: '#/components/schemas/MatchStatus' } }
+  /admin/matching/config:
+    get:
+      tags: [Admin]
+      summary: View weights, radius and limits
+      description: Role ADMIN. Returns the active version and the last 10 changes.
+      responses:
+        '200':
+          description: Config
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties: { data: { $ref: '#/components/schemas/MatchConfigVersion' } }
+    patch:
+      tags: [Admin]
+      summary: Change weights and radius (audited)
+      description: Role ADMIN. Partial update; nested objects merge. `reason` is required. Every change is a new version row with the actor.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MatchConfigPatch' }
+      responses:
+        '200':
+          description: New version
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties: { data: { $ref: '#/components/schemas/MatchConfigVersion' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /admin/matching/surge:
+    get:
+      tags: [Admin]
+      summary: View surge rules and the current surge state
+      responses:
+        '200':
+          description: Rules
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Success' }
+    post:
+      tags: [Admin]
+      summary: Create or update a surge rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SurgeRule' }
+      responses:
+        '200':
+          description: Saved rule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Success' }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/matching/runs/{orderId}:
+    get:
+      tags: [Admin]
+      summary: Why each driver was chosen or skipped
+      parameters: [{ $ref: '#/components/parameters/OrderId' }]
+      responses:
+        '200':
+          description: Runs with offers and attempts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/MatchRun' } }
+  /admin/matching/match-logs:
+    get:
+      tags: [Admin]
+      summary: Match logs (old /admin/match-logs)
+      parameters:
+        - { name: orderId, in: query, schema: { type: string, format: uuid } }
+        - { name: driverId, in: query, schema: { type: string, format: uuid } }
+        - { name: outcome, in: query, schema: { $ref: '#/components/schemas/AttemptOutcome' } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: Paged attempts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/OfferAttempt' } }
+                      meta: { $ref: '#/components/schemas/PageMeta' }
+  /admin/matching/metrics:
+    get:
+      tags: [Admin]
+      summary: Matching metrics for the last 24 h (old ops metrics)
+      responses:
+        '200':
+          description: Metrics
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          window: { type: string }
+                          runs: { type: object, additionalProperties: { type: integer } }
+                          offers: { type: object, additionalProperties: { type: integer } }
+                          avgTimeToMatchSeconds: { type: [integer, 'null'] }
+                          offerAcceptanceRate: { type: [number, 'null'] }
+                          noDriverRate: { type: [number, 'null'] }
+                          onlineDrivers: { type: [integer, 'null'] }
+                          surge: { type: [object, 'null'] }
+  /internal/matching/runs/{orderId}:
+    get:
+      tags: [Internal]
+      summary: Match runs for an order (service token or ADMIN)
+      security: [{ serviceToken: [] }, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/OrderId' }]
+      responses:
+        '200':
+          description: Runs
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Success'
+                  - type: object
+                    properties:
+                      data: { type: array, items: { $ref: '#/components/schemas/MatchRun' } }
+  /health/live:
+    get: { tags: [Health], security: [], summary: Liveness, responses: { '200': { description: OK } } }
+  /health/ready:
+    get: { tags: [Health], security: [], summary: Readiness (database, Kafka, Redis), responses: { '200': { description: Ready }, '503': { description: Not ready } } }
+  /metrics:
+    get: { tags: [Health], security: [], summary: Prometheus metrics, responses: { '200': { description: Metrics text } } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT, description: RS256 access token from identity-service }
+    serviceToken: { type: http, scheme: bearer, bearerFormat: JWT, description: Short-lived HS256 service token, audience matching-service }
+  parameters:
+    OfferId: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    OrderId: { name: orderId, in: path, required: true, schema: { type: string, format: uuid } }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, format: uuid } }
+    IdempotencyKeyOptional: { name: Idempotency-Key, in: header, required: false, schema: { type: string, format: uuid } }
+  responses:
+    Error:
+      description: Error in the standard format
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Success:
+      type: object
+      required: [success, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: {}
+    PageMeta:
+      type: object
+      properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer } }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object }
+            requestId: { type: string }
+    OfferStatus: { type: string, enum: [PENDING, ACCEPTED, REJECTED, EXPIRED, CANCELLED] }
+    AttemptOutcome:
+      type: string
+      enum: [OFFERED, NOT_SELECTED, SKIPPED_OFFLINE, SKIPPED_NOT_ELIGIBLE, SKIPPED_LOCKED, SKIPPED_ALREADY_OFFERED, SKIPPED_RATE_LIMITED]
+    Place:
+      type: [object, 'null']
+      description: Before acceptance coordinates are rounded to 2 decimals and addressLine2 is hidden.
+      properties:
+        label: { type: [string, 'null'] }
+        addressLine1: { type: [string, 'null'] }
+        addressLine2: { type: [string, 'null'] }
+        city: { type: [string, 'null'] }
+        region: { type: [string, 'null'] }
+        lat: { type: number }
+        lng: { type: number }
+    Offer:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        driverId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/OfferStatus' }
+        priceSantim: { type: [integer, 'null'], description: Driver earning in santim (quote subtotal) }
+        currency: { type: string, const: ETB }
+        distanceToPickupMeters: { type: integer }
+        etaSeconds: { type: integer }
+        score: { type: number }
+        expiresAt: { type: string, format: date-time }
+        respondedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        batch: { type: integer }
+        order:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            requestNo: { type: [string, 'null'] }
+            pickup: { $ref: '#/components/schemas/Place' }
+            dropoff: { $ref: '#/components/schemas/Place' }
+            routeDistanceKm: { type: [number, 'null'] }
+            cargoType: { type: [string, 'null'] }
+            cargoDescription: { type: [string, 'null'] }
+            weightKg: { type: [number, 'null'] }
+            volumeM3: { type: [number, 'null'] }
+            vehicleCategoryCode: { type: [string, 'null'] }
+            scheduleType: { type: [string, 'null'] }
+            pickupSchedule: { type: [string, 'null'] }
+    EligibleDriver:
+      type: object
+      properties:
+        driverUserId: { type: string, format: uuid }
+        fullName: { type: [string, 'null'] }
+        ratingAvg: { type: number }
+        ratingCount: { type: integer }
+        completedTrips: { type: integer }
+        vehicleType: { type: [string, 'null'] }
+        vehicleCategoryCode: { type: [string, 'null'] }
+        plateNumber: { type: [string, 'null'] }
+        distanceKm: { type: number }
+        etaMinutes: { type: integer }
+    MatchStatus:
+      type: object
+      properties:
+        orderId: { type: string, format: uuid }
+        runId: { type: [string, 'null'], format: uuid }
+        status: { type: string, enum: [NOT_STARTED, RUNNING, ASSIGNED, EXHAUSTED, CANCELLED] }
+        source: { type: string, enum: [AUTO, CUSTOMER_SELECTED, PREFERRED_DRIVER] }
+        batch: { type: integer }
+        maxBatches: { type: integer }
+        assignedDriverId: { type: [string, 'null'] }
+        offers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              driverId: { type: string }
+              status: { $ref: '#/components/schemas/OfferStatus' }
+              batch: { type: integer }
+              expiresAt: { type: string, format: date-time }
+              respondedAt: { type: [string, 'null'], format: date-time }
+    OfferAttempt:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        runId: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        batch: { type: integer }
+        driverId: { type: string, format: uuid }
+        radiusKm: { type: number }
+        distanceKm: { type: [number, 'null'] }
+        score: { type: [number, 'null'] }
+        factors: { type: [object, 'null'] }
+        outcome: { $ref: '#/components/schemas/AttemptOutcome' }
+        reason: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+    MatchRun:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        status: { type: string, enum: [RUNNING, ASSIGNED, EXHAUSTED, CANCELLED] }
+        source: { type: string }
+        batch: { type: integer }
+        maxBatches: { type: integer }
+        assignedDriverId: { type: [string, 'null'] }
+        failureReason: { type: [string, 'null'] }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+        offers: { type: array, items: { type: object } }
+        attempts: { type: array, items: { $ref: '#/components/schemas/OfferAttempt' } }
+    MatchConfig:
+      type: object
+      properties:
+        city: { type: string, example: addis-ababa }
+        radiiKm: { type: array, items: { type: number }, example: [5, 10, 20] }
+        topN: { type: integer, example: 5 }
+        offerTtlSeconds: { type: integer, example: 30 }
+        lockTtlSeconds: { type: integer, example: 35 }
+        maxBatches: { type: integer, example: 3 }
+        weights:
+          type: object
+          properties:
+            distance: { type: number, example: 0.4 }
+            rating: { type: number, example: 0.2 }
+            completedTrips: { type: number, example: 0.15 }
+            vehicleFit: { type: number, example: 0.15 }
+            idleTime: { type: number, example: 0.1 }
+        completedTripsSaturation: { type: integer, example: 50 }
+        idleSaturationMinutes: { type: integer, example: 120 }
+        boosts: { type: object, properties: { newDriver: { type: number }, preferredDriver: { type: number } } }
+        penalties: { type: object, properties: { recentCancellation: { type: number }, cooldown: { type: number } } }
+        newDriverThresholdTrips: { type: integer }
+        maxHourlyJobs: { type: integer }
+        cooldownMinutes: { type: integer }
+        geoSearchLimit: { type: integer }
+    MatchConfigPatch:
+      allOf:
+        - $ref: '#/components/schemas/MatchConfig'
+        - type: object
+          required: [reason]
+          properties: { reason: { type: string, minLength: 3 } }
+    MatchConfigVersion:
+      type: object
+      properties:
+        version: { type: integer }
+        config: { $ref: '#/components/schemas/MatchConfig' }
+        updatedBy: { type: [string, 'null'] }
+        reason: { type: [string, 'null'] }
+        createdAt: { type: [string, 'null'], format: date-time }
+    SurgeRule:
+      type: object
+      required: [name, minOpenOrders, maxOnlineDrivers]
+      properties:
+        id: { type: string, format: uuid, description: Present to update }
+        city: { type: string, default: addis-ababa }
+        name: { type: string }
+        minOpenOrders: { type: integer }
+        maxOnlineDrivers: { type: integer }
+        multiplierBps: { type: integer, default: 10000, description: '10000 = 1.0x (informational)' }
+        active: { type: boolean, default: true }
+        startsAt: { type: [string, 'null'], format: date-time }
+        endsAt: { type: [string, 'null'], format: date-time }
