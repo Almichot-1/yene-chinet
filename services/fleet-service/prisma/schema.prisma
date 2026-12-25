@@ -1,0 +1,208 @@
+// Fleet Service — fleet_db (design Sections 5.6 and 7.1)
+// Owns: organizations, org_members, org_invites, org_drivers, org_trucks, org_documents,
+//       shipment_assignments, org_settings, org_kpi_daily (+ outbox_events, processed_events)
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id          String               @id @default(uuid()) @db.Uuid
+  name        String
+  /// FLEET (fleet-owner company). Kept from the old Organization.orgType.
+  orgType     String               @default("FLEET") @map("org_type")
+  /// Identity account id of the fleet owner who created the org
+  ownerUserId String               @map("owner_user_id") @db.Uuid
+  tinNumber   String?              @map("tin_number")
+  phone       String?
+  email       String?
+  addressLine String?              @map("address_line")
+  city        String?
+  /// PENDING | VERIFIED | REJECTED | SUSPENDED
+  status      String               @default("PENDING")
+  verifiedAt  DateTime?            @map("verified_at")
+  verifiedBy  String?              @map("verified_by") @db.Uuid
+  statusNote  String?              @map("status_note")
+  createdAt   DateTime             @default(now()) @map("created_at")
+  updatedAt   DateTime             @updatedAt @map("updated_at")
+  members     OrgMember[]
+  invites     OrgInvite[]
+  drivers     OrgDriver[]
+  trucks      OrgTruck[]
+  documents   OrgDocument[]
+  assignments ShipmentAssignment[]
+  settings    OrgSetting?
+  kpis        OrgKpiDaily[]
+
+  @@index([ownerUserId])
+  @@index([status])
+  @@map("organizations")
+}
+
+model OrgMember {
+  id         String       @id @default(uuid()) @db.Uuid
+  orgId      String       @map("org_id") @db.Uuid
+  userId     String       @map("user_id") @db.Uuid
+  /// OWNER | MANAGER | DISPATCHER | VIEWER
+  memberRole String       @default("MANAGER") @map("member_role")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, userId])
+  @@index([userId])
+  @@map("org_members")
+}
+
+model OrgInvite {
+  id         String       @id @default(uuid()) @db.Uuid
+  orgId      String       @map("org_id") @db.Uuid
+  phone      String?
+  email      String?
+  memberRole String       @default("MANAGER") @map("member_role")
+  /// PENDING | ACCEPTED | REVOKED | EXPIRED
+  status     String       @default("PENDING")
+  invitedBy  String       @map("invited_by") @db.Uuid
+  acceptedBy String?      @map("accepted_by") @db.Uuid
+  expiresAt  DateTime     @map("expires_at")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@map("org_invites")
+}
+
+/// Drivers (Supply driver id = Identity account id) attached to an org.
+model OrgDriver {
+  id         String       @id @default(uuid()) @db.Uuid
+  orgId      String       @map("org_id") @db.Uuid
+  driverId   String       @map("driver_id") @db.Uuid
+  /// ACTIVE | REMOVED
+  status     String       @default("ACTIVE")
+  online     Boolean      @default(false)
+  lastSeenAt DateTime?    @map("last_seen_at")
+  attachedAt DateTime     @default(now()) @map("attached_at")
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, driverId])
+  @@index([driverId])
+  @@map("org_drivers")
+}
+
+model OrgTruck {
+  id                  String       @id @default(uuid()) @db.Uuid
+  orgId               String       @map("org_id") @db.Uuid
+  plateNumber         String       @unique @map("plate_number")
+  vehicleType         String       @map("vehicle_type")
+  vehicleCategoryCode String?      @map("vehicle_category_code")
+  capacityKg          Float        @map("capacity_kg")
+  capacityM3          Float?       @map("capacity_m3")
+  brand               String?
+  model               String?
+  year                Int?
+  /// ACTIVE | INACTIVE | MAINTENANCE | RETIRED (old VehicleStatus)
+  status              String       @default("ACTIVE")
+  /// KYC through Supply (VEHICLE_REGISTRATION / VEHICLE_INSURANCE): PENDING | APPROVED | REJECTED
+  kycStatus           String       @default("PENDING") @map("kyc_status")
+  supplyVehicleId     String?      @map("supply_vehicle_id") @db.Uuid
+  assignedDriverId    String?      @map("assigned_driver_id") @db.Uuid
+  createdAt           DateTime     @default(now()) @map("created_at")
+  updatedAt           DateTime     @updatedAt @map("updated_at")
+  org                 Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@map("org_trucks")
+}
+
+model OrgDocument {
+  id        String       @id @default(uuid()) @db.Uuid
+  orgId     String       @map("org_id") @db.Uuid
+  /// BUSINESS_LICENSE | TIN_CERTIFICATE | OTHER
+  type      String
+  fileKey   String       @map("file_key")
+  /// PENDING | APPROVED | REJECTED
+  status    String       @default("PENDING")
+  createdAt DateTime     @default(now()) @map("created_at")
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId])
+  @@map("org_documents")
+}
+
+model ShipmentAssignment {
+  id            String       @id @default(uuid()) @db.Uuid
+  orgId         String       @map("org_id") @db.Uuid
+  orderId       String       @map("order_id") @db.Uuid
+  driverId      String       @map("driver_id") @db.Uuid
+  truckId       String       @map("truck_id") @db.Uuid
+  assignedBy    String       @map("assigned_by") @db.Uuid
+  /// REQUESTED (sent to Order) | CONFIRMED (order.assigned seen) | FAILED
+  status        String       @default("REQUESTED")
+  failureReason String?      @map("failure_reason")
+  tripId        String?      @map("trip_id") @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+  org           Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, createdAt])
+  @@index([orderId])
+  @@map("shipment_assignments")
+}
+
+model OrgSetting {
+  orgId     String       @id @map("org_id") @db.Uuid
+  settings  Json         @default("{}")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@map("org_settings")
+}
+
+/// Daily KPI snapshot per org, built from events and refreshed by a daily job.
+model OrgKpiDaily {
+  orgId          String       @map("org_id") @db.Uuid
+  day            DateTime     @db.Date
+  assignedOrders Int          @default(0) @map("assigned_orders")
+  deliveredTrips Int          @default(0) @map("delivered_trips")
+  revenueSantim  Int          @default(0) @map("revenue_santim")
+  activeDrivers  Int          @default(0) @map("active_drivers")
+  onlineDrivers  Int          @default(0) @map("online_drivers")
+  trucks         Int          @default(0)
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+  org            Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@id([orgId, day])
+  @@map("org_kpi_daily")
+}
+
+model OutboxEvent {
+  id          String    @id @db.Uuid
+  topic       String
+  eventType   String    @map("event_type")
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  sentAt      DateTime? @map("sent_at")
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
+
+model ProcessedEvent {
+  eventId     String   @map("event_id") @db.Uuid
+  consumer    String
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer])
+  @@map("processed_events")
+}

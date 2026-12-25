@@ -1,0 +1,121 @@
+openapi: 3.1.0
+info:
+  title: Fleet Service
+  version: 1.0.0
+  description: |
+    Fleet-owner organizations and their view of drivers, trucks and loads (design 5.6).
+    Every /fleet query is scoped to the caller's org (orgId from the token, checked
+    against membership). Success { success, data, meta? }; errors { error: { code, message, details, requestId } }.
+servers:
+  - url: http://localhost:3000/api/v1
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceToken: { type: http, scheme: bearer }
+  schemas:
+    Error:
+      type: object
+      properties: { error: { type: object, properties: { code: { type: string }, message: { type: string }, details: { type: object }, requestId: { type: string } } } }
+    Organization:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        orgType: { type: string }
+        ownerUserId: { type: string, format: uuid }
+        tinNumber: { type: [string, 'null'] }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+        status: { type: string, enum: [PENDING, VERIFIED, REJECTED, SUSPENDED] }
+        settings: { type: object }
+    Truck:
+      type: object
+      required: [plateNumber, vehicleType, capacityKg]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        plateNumber: { type: string }
+        vehicleType: { type: string }
+        vehicleCategoryCode: { type: [string, 'null'] }
+        capacityKg: { type: number }
+        capacityM3: { type: [number, 'null'] }
+        brand: { type: [string, 'null'] }
+        model: { type: [string, 'null'] }
+        year: { type: [integer, 'null'] }
+        status: { type: string, enum: [ACTIVE, INACTIVE, MAINTENANCE, RETIRED] }
+        kycStatus: { type: string, enum: [PENDING, APPROVED, REJECTED], readOnly: true }
+        assignedDriverId: { type: [string, 'null'], format: uuid }
+    Assignment:
+      type: object
+      required: [orderId, driverId, truckId]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        orderId: { type: string, format: uuid }
+        driverId: { type: string, format: uuid }
+        truckId: { type: string, format: uuid }
+        status: { type: string, enum: [REQUESTED, CONFIRMED, FAILED], readOnly: true }
+  responses:
+    Error: { description: Error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+paths:
+  /fleet/orgs/me:
+    get: { summary: Organization profile (created on demand for a fleet owner), tags: [Fleet], responses: { '200': { description: OK } } }
+    patch: { summary: Edit organization (name, TIN, contact, settings), tags: [Fleet], responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' } } }
+  /fleet/orgs/me/members:
+    get: { summary: Team members and pending invites, tags: [Fleet], responses: { '200': { description: OK }, '404': { $ref: '#/components/responses/Error' } } }
+  /fleet/orgs/me/members/invite:
+    post:
+      summary: Invite member (SMS or email)
+      tags: [Fleet]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { phone: { type: string }, email: { type: string }, memberRole: { type: string, enum: [MANAGER, DISPATCHER, VIEWER] } } } } } }
+      responses: { '200': { description: OK } }
+  /fleet/invites/{id}/accept:
+    post: { summary: Accept an invite (phone/email must match), tags: [Fleet], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '410': { $ref: '#/components/responses/Error' } } }
+  /fleet/orgs/me/overview:
+    get: { summary: Live map data, active trips, today numbers, tags: [Fleet], responses: { '200': { description: OK } } }
+  /fleet/orgs/me/drivers:
+    get: { summary: Drivers in the org (enriched from Supply), tags: [Fleet], responses: { '200': { description: OK } } }
+    post: { summary: Attach a driver by driverId or phone (publishes fleet.driver_attached), tags: [Fleet], responses: { '200': { description: OK }, '409': { $ref: '#/components/responses/Error' } } }
+  /fleet/orgs/me/drivers/{driverId}:
+    delete: { summary: Remove a driver from the org, tags: [Fleet], parameters: [{ name: driverId, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /fleet/orgs/me/trucks:
+    get: { summary: Trucks in the org, tags: [Fleet], responses: { '200': { description: OK } } }
+    post:
+      summary: Add truck (verified through Supply KYC; starts PENDING)
+      tags: [Fleet]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Truck' } } } }
+      responses: { '200': { description: OK }, '409': { $ref: '#/components/responses/Error' } }
+  /fleet/orgs/me/trucks/{id}:
+    patch: { summary: Edit truck, tags: [Fleet], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK }, '404': { $ref: '#/components/responses/Error' } } }
+  /fleet/orgs/me/assignments:
+    get: { summary: Assignment list (paged, ?status=), tags: [Fleet], responses: { '200': { description: OK } } }
+    post:
+      summary: Assign an order to an org driver and truck (calls Order POST /internal/orders/:id/assign)
+      tags: [Fleet]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Assignment' } } } }
+      responses: { '200': { description: OK }, '403': { $ref: '#/components/responses/Error' }, '409': { $ref: '#/components/responses/Error' } }
+  /fleet/orgs/me/analytics:
+    get:
+      summary: Revenue, use and driver usage reports from org_kpi_daily
+      tags: [Fleet]
+      parameters: [{ name: from, in: query, schema: { type: string, format: date } }, { name: to, in: query, schema: { type: string, format: date } }]
+      responses: { '200': { description: OK } }
+  /admin/orgs:
+    get: { summary: All organizations (Admin), tags: [Admin], responses: { '200': { description: Paged list } } }
+  /admin/orgs/{id}:
+    get: { summary: Organization detail (Admin), tags: [Admin], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /admin/orgs/{id}/verify:
+    post:
+      summary: Approve (default) or reject an organization; approve publishes fleet.org_verified
+      tags: [Admin]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { approve: { type: boolean, default: true }, reason: { type: string } } } } } }
+      responses: { '200': { description: OK } }
+  /internal/orgs/{id}:
+    get: { summary: Org lookup (service token), tags: [Internal], security: [{ serviceToken: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /internal/orgs/by-member/{userId}:
+    get: { summary: Org of a member (service token), tags: [Internal], security: [{ serviceToken: [] }], parameters: [{ name: userId, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /internal/orgs/{id}/drivers:
+    get: { summary: Active driver ids of an org (service token), tags: [Internal], security: [{ serviceToken: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /health/live: { get: { security: [], responses: { '200': { description: OK } } } }
+  /health/ready: { get: { security: [], responses: { '200': { description: OK }, '503': { description: Not ready } } } }
