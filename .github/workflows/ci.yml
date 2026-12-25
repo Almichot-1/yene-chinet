@@ -1,0 +1,149 @@
+# CI for the Yene-Chinet monorepo (design 10, 11, 12.5): build, test, image, scan.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+  PNPM_VERSION: "12.6.0"
+
+jobs:
+  # The repository is pushed in stages (docs/PUSH_PLAN.md): each job skips parts that are not
+  # in the repository yet, and the lockfile is not frozen until every workspace folder exists.
+  packages:
+    name: shared packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: echo "packages=$([ -f packages/events/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v4
+        if: steps.has.outputs.packages == 'true'
+        with: { version: "${{ env.PNPM_VERSION }}" }
+      - uses: actions/setup-node@v4
+        if: steps.has.outputs.packages == 'true'
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - if: steps.has.outputs.packages == 'true'
+        run: pnpm install --no-frozen-lockfile
+      - if: steps.has.outputs.packages == 'true'
+        run: pnpm run build:packages
+      - if: steps.has.outputs.packages == 'true'
+        run: pnpm -r --filter "./packages/**" run test
+      - if: steps.has.outputs.packages != 'true'
+        run: echo "packages/ not pushed yet — skipped"
+
+  services:
+    name: ${{ matrix.service }}
+    needs: packages
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - realtime-gateway
+          - identity-service
+          - customer-service
+          - supply-service
+          - fleet-service
+          - order-service
+          - matching-service
+          - trip-service
+          - payment-service
+          - notification-service
+          - admin-service
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: echo "svc=$([ -f services/${{ matrix.service }}/package.json ] && [ -f packages/events/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.has.outputs.svc != 'true'
+        run: echo "services/${{ matrix.service }} (or packages/) not pushed yet - skipped"
+      - uses: pnpm/action-setup@v4
+        if: steps.has.outputs.svc == 'true'
+        with: { version: "${{ env.PNPM_VERSION }}" }
+      - uses: actions/setup-node@v4
+        if: steps.has.outputs.svc == 'true'
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - if: steps.has.outputs.svc == 'true'
+        run: pnpm install --no-frozen-lockfile --filter "@yc/${{ matrix.service }}..."
+      - if: steps.has.outputs.svc == 'true'
+        run: pnpm --filter "@yc/${{ matrix.service }}^..." run build
+      - name: prisma generate
+        if: steps.has.outputs.svc == 'true'
+        working-directory: services/${{ matrix.service }}
+        run: if [ -f prisma/schema.prisma ]; then npx prisma generate; fi
+      - name: build
+        if: steps.has.outputs.svc == 'true'
+        working-directory: services/${{ matrix.service }}
+        run: pnpm run build
+      - name: unit and contract tests
+        if: steps.has.outputs.svc == 'true'
+        working-directory: services/${{ matrix.service }}
+        run: pnpm test -- --coverage
+      - name: build image
+        if: steps.has.outputs.svc == 'true'
+        run: docker build -f services/${{ matrix.service }}/Dockerfile -t yc/${{ matrix.service }}:${{ github.sha }} .
+      - name: scan image (Trivy)
+        if: steps.has.outputs.svc == 'true'
+        uses: aquasecurity/trivy-action@v0.33.1
+        with:
+          image-ref: yc/${{ matrix.service }}:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+          ignore-unfixed: true
+
+  web-apps:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [admin-web, fleet-web]
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: echo "app=$([ -f apps/${{ matrix.app }}/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.has.outputs.app != 'true'
+        run: echo "apps/${{ matrix.app }} not pushed yet - skipped"
+      - uses: actions/setup-node@v4
+        if: steps.has.outputs.app == 'true'
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - if: steps.has.outputs.app == 'true'
+        working-directory: apps/${{ matrix.app }}
+        run: npm install && npm run build
+
+  flutter-apps:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        app: [customer-app, driver-app, agent-app]
+    steps:
+      - uses: actions/checkout@v4
+      - id: has
+        run: echo "app=$([ -f apps/${{ matrix.app }}/pubspec.yaml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.has.outputs.app != 'true'
+        run: echo "apps/${{ matrix.app }} not pushed yet - skipped"
+      - uses: subosito/flutter-action@v2
+        if: steps.has.outputs.app == 'true'
+        with: { channel: stable }
+      - if: steps.has.outputs.app == 'true'
+        working-directory: apps/${{ matrix.app }}
+        run: flutter pub get && flutter analyze --no-fatal-infos && flutter test
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: "${{ env.PNPM_VERSION }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - run: if [ -f packages/events/package.json ]; then pnpm install --no-frozen-lockfile && (pnpm audit --prod --audit-level high || true); fi

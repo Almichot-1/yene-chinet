@@ -1,0 +1,21 @@
+# iOS build check for the Flutter apps (replaces the old repository workflow).
+name: ios-build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+    strategy:
+      matrix:
+        app: [customer-app, driver-app, agent-app]
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable }
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign --dart-define=BASE_URL=${{ vars.API_BASE_URL || 'http://localhost:3000/api/v1' }} --dart-define=SOCKET_URL=${{ vars.SOCKET_URL || 'http://localhost:3001' }}
