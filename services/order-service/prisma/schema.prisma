@@ -1,0 +1,447 @@
+// Order and Pricing Service — order_db (design Sections 5.7 and 7.1)
+// Order tables:   orders, order_items, order_photos, order_status_history,
+//                 quotes_snapshot, counter_offers, outbox_events
+// Pricing tables: material_categories, materials, vehicle_categories, units,
+//                 rate_cards, rate_tiers, tax_rules, platform_fee_rules,
+//                 surcharges, catalog_versions, quotes, price_audit
+// Plus: processed_events, idempotency_keys.
+// All money is integer santim (1 ETB = 100 santim). Percentages are basis points.
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================ order module
+
+model Order {
+  id                  String    @id @default(uuid()) @db.Uuid
+  requestNo           String    @unique @map("request_no")
+  customerId          String    @map("customer_id") @db.Uuid
+  /// DRAFT | QUOTED | AWAITING_PAYMENT | SEARCHING | NO_DRIVER | ASSIGNED | PICKED_UP |
+  /// IN_TRANSIT | DELIVERED | COMPLETED | DISPUTED | REFUND_PENDING | REFUNDED | CANCELLED
+  status              String    @default("DRAFT")
+  cargoType           String    @map("cargo_type")
+  cargoDescription    String?   @map("cargo_description")
+  weightKg            Float?    @map("weight_kg")
+  volumeM3            Float?    @map("volume_m3")
+  fragile             Boolean   @default(false)
+  requiresLiftgate    Boolean   @default(false) @map("requires_liftgate")
+  truckType           String?   @map("truck_type")
+  vehicleCategoryId   String?   @map("vehicle_category_id") @db.Uuid
+  vehicleCategoryCode String?   @map("vehicle_category_code")
+  deliveryUrgency     String?   @map("delivery_urgency")
+  /// instant | scheduled (old feature)
+  scheduleType        String    @default("instant") @map("schedule_type")
+  pickupSchedule      DateTime? @map("pickup_schedule")
+  pickupWindowEnd     DateTime? @map("pickup_window_end")
+
+  // Snapshot of the two points (design 7.3: snapshot cross-service data at the moment of use)
+  pickupLabel         String?   @map("pickup_label")
+  pickupAddressLine1  String    @map("pickup_address_line1")
+  pickupAddressLine2  String?   @map("pickup_address_line2")
+  pickupCity          String?   @map("pickup_city")
+  pickupRegion        String?   @map("pickup_region")
+  pickupCountry       String    @default("Ethiopia") @map("pickup_country")
+  pickupPostalCode    String?   @map("pickup_postal_code")
+  pickupLat           Float     @map("pickup_lat")
+  pickupLng           Float     @map("pickup_lng")
+  dropoffLabel        String?   @map("dropoff_label")
+  dropoffAddressLine1 String    @map("dropoff_address_line1")
+  dropoffAddressLine2 String?   @map("dropoff_address_line2")
+  dropoffCity         String?   @map("dropoff_city")
+  dropoffRegion       String?   @map("dropoff_region")
+  dropoffCountry      String    @default("Ethiopia") @map("dropoff_country")
+  dropoffPostalCode   String?   @map("dropoff_postal_code")
+  dropoffLat          Float     @map("dropoff_lat")
+  dropoffLng          Float     @map("dropoff_lng")
+
+  distanceKm          Float?    @map("distance_km")
+  distanceEstimated   Boolean   @default(false) @map("distance_estimated")
+
+  // Amounts copied from the current quote snapshot (santim)
+  currency            String    @default("ETB")
+  subtotalSantim      Int?      @map("subtotal_santim")
+  vatSantim           Int?      @map("vat_santim")
+  platformFeeSantim   Int?      @map("platform_fee_santim")
+  roundingSantim      Int?      @map("rounding_santim")
+  totalSantim         Int?      @map("total_santim")
+  catalogVersion      Int?      @map("catalog_version")
+
+  // Saga links
+  paymentId           String?   @map("payment_id") @db.Uuid
+  paid                Boolean   @default(false)
+  driverId            String?   @map("driver_id") @db.Uuid
+  vehicleId           String?   @map("vehicle_id") @db.Uuid
+  tripId              String?   @map("trip_id") @db.Uuid
+  orgId               String?   @map("org_id") @db.Uuid
+  preferredDriverId   String?   @map("preferred_driver_id") @db.Uuid
+  preferredVehicleId  String?   @map("preferred_vehicle_id") @db.Uuid
+  disputeId           String?   @map("dispute_id") @db.Uuid
+
+  customerConfirmedPickupAt   DateTime? @map("customer_confirmed_pickup_at")
+  customerConfirmedDeliveryAt DateTime? @map("customer_confirmed_delivery_at")
+  checkoutAt          DateTime? @map("checkout_at")
+  assignedAt          DateTime? @map("assigned_at")
+  pickedUpAt          DateTime? @map("picked_up_at")
+  deliveredAt         DateTime? @map("delivered_at")
+  completedAt         DateTime? @map("completed_at")
+  cancelledAt         DateTime? @map("cancelled_at")
+  cancelReason        String?   @map("cancel_reason")
+  /// DRAFT/QUOTED orders expire after 24 h (design 6.5 step 1)
+  expiresAt           DateTime? @map("expires_at")
+  reminderSentAt      DateTime? @map("reminder_sent_at")
+
+  contractKey         String?   @map("contract_key")
+  contractGeneratedAt DateTime? @map("contract_generated_at")
+
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  items         OrderItem[]
+  photos        OrderPhoto[]
+  history       OrderStatusHistory[]
+  snapshots     QuoteSnapshot[]
+  counterOffers CounterOffer[]
+
+  @@index([customerId, status])
+  @@index([status, updatedAt])
+  @@index([driverId])
+  @@index([orgId])
+  @@index([vehicleCategoryId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                 String  @id @default(uuid()) @db.Uuid
+  orderId            String  @map("order_id") @db.Uuid
+  materialCategoryId String  @map("material_category_id") @db.Uuid
+  unitId             String  @map("unit_id") @db.Uuid
+  quantity           Float
+  appliedRateSantim  Int?    @map("applied_rate_santim")
+  lineTotalSantim    Int?    @map("line_total_santim")
+  rateSource         String? @map("rate_source")
+  order              Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+model OrderPhoto {
+  id        String   @id @default(uuid()) @db.Uuid
+  orderId   String   @map("order_id") @db.Uuid
+  /// storage-kit key (new) ...
+  fileKey   String?  @map("file_key")
+  /// ... or an old absolute URL kept from before the migration
+  url       String?
+  createdAt DateTime @default(now()) @map("created_at")
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_photos")
+}
+
+/// Every status change (design 5.7: from, to, actor, reason, time).
+model OrderStatusHistory {
+  id         String   @id @default(uuid()) @db.Uuid
+  orderId    String   @map("order_id") @db.Uuid
+  fromStatus String?  @map("from_status")
+  toStatus   String   @map("to_status")
+  actorId    String?  @map("actor_id")
+  actorRole  String   @map("actor_role")
+  reason     String?
+  eventId    String?  @map("event_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+/// The quote stored with the order (design 5.7). Payment uses these amounts.
+model QuoteSnapshot {
+  id                String   @id @default(uuid()) @db.Uuid
+  orderId           String   @map("order_id") @db.Uuid
+  quoteId           String?  @map("quote_id") @db.Uuid
+  catalogVersionId  String?  @map("catalog_version_id") @db.Uuid
+  catalogVersion    Int      @map("catalog_version")
+  currency          String   @default("ETB")
+  subtotalSantim    Int      @map("subtotal_santim")
+  vatSantim         Int      @map("vat_santim")
+  platformFeeSantim Int      @map("platform_fee_santim")
+  roundingSantim    Int      @default(0) @map("rounding_santim")
+  totalSantim       Int      @map("total_santim")
+  breakdown         Json
+  isCurrent         Boolean  @default(true) @map("is_current")
+  createdAt         DateTime @default(now()) @map("created_at")
+  order             Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, isCurrent])
+  @@map("quotes_snapshot")
+}
+
+/// Bounded counter-offer (design 5.7, optional).
+model CounterOffer {
+  id             String    @id @default(uuid()) @db.Uuid
+  orderId        String    @map("order_id") @db.Uuid
+  proposedBy     String    @map("proposed_by") @db.Uuid
+  proposedByRole String    @map("proposed_by_role")
+  amountSantim   Int       @map("amount_santim")
+  note           String?
+  /// PENDING | ACCEPTED | REJECTED | WITHDRAWN
+  status         String    @default("PENDING")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  respondedAt    DateTime? @map("responded_at")
+  order          Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("counter_offers")
+}
+
+// ============================================================ pricing module
+
+model VehicleCategory {
+  id                       String   @id @default(uuid()) @db.Uuid
+  code                     String   @unique
+  name                     String
+  baseFareSantim           Int      @map("base_fare_santim")
+  minimumFareSantim        Int      @map("minimum_fare_santim")
+  perKmRateSantim          Int      @map("per_km_rate_santim")
+  defaultWeightKg          Float?   @map("default_weight_kg")
+  defaultVolumeM3          Float?   @map("default_volume_m3")
+  minimumVolumeM3          Float?   @map("minimum_volume_m3")
+  /// BLOCK | WARN | OFF
+  minimumVolumeEnforcement String   @default("BLOCK") @map("minimum_volume_enforcement")
+  isActive                 Boolean  @default(true) @map("is_active")
+  sortOrder                Int      @default(0) @map("sort_order")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+  rateCards                RateCard[]
+
+  @@map("vehicle_categories")
+}
+
+model Unit {
+  id            String     @id @default(uuid()) @db.Uuid
+  code          String     @unique
+  name          String
+  symbol        String
+  allowDecimals Boolean    @default(true) @map("allow_decimals")
+  isActive      Boolean    @default(true) @map("is_active")
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+  materials     Material[]
+  rateCards     RateCard[]
+
+  @@map("units")
+}
+
+/// Material categories and sub-categories (old MaterialCategory, a two-level tree).
+model MaterialCategory {
+  id            String             @id @default(uuid()) @db.Uuid
+  parentId      String?            @map("parent_id") @db.Uuid
+  name          String
+  code          String             @unique
+  sortOrder     Int                @default(0) @map("sort_order")
+  isActive      Boolean            @default(true) @map("is_active")
+  defaultUnitId String?            @map("default_unit_id") @db.Uuid
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+  parent        MaterialCategory?  @relation("MaterialTree", fields: [parentId], references: [id])
+  children      MaterialCategory[] @relation("MaterialTree")
+  units         Material[]
+  rateCards     RateCard[]
+
+  @@index([parentId])
+  @@map("material_categories")
+}
+
+/// "Exact material": a material category measured in one unit with its weight/volume
+/// conversion (old MaterialCategoryUnit).
+model Material {
+  id                 String           @id @default(uuid()) @db.Uuid
+  materialCategoryId String           @map("material_category_id") @db.Uuid
+  unitId             String           @map("unit_id") @db.Uuid
+  isDefault          Boolean          @default(false) @map("is_default")
+  kgPerUnit          Float            @map("kg_per_unit")
+  m3PerUnit          Float            @map("m3_per_unit")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  materialCategory   MaterialCategory @relation(fields: [materialCategoryId], references: [id], onDelete: Cascade)
+  unit               Unit             @relation(fields: [unitId], references: [id])
+
+  @@unique([materialCategoryId, unitId])
+  @@index([unitId])
+  @@map("materials")
+}
+
+/// Item rate per material/unit, optionally per vehicle category (old ItemRate).
+model RateCard {
+  id                 String           @id @default(uuid()) @db.Uuid
+  materialCategoryId String           @map("material_category_id") @db.Uuid
+  unitId             String           @map("unit_id") @db.Uuid
+  vehicleCategoryId  String?          @map("vehicle_category_id") @db.Uuid
+  rateSantim         Int              @map("rate_santim")
+  effectiveFrom      DateTime         @default(now()) @map("effective_from")
+  effectiveTo        DateTime?        @map("effective_to")
+  isActive           Boolean          @default(true) @map("is_active")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  materialCategory   MaterialCategory @relation(fields: [materialCategoryId], references: [id], onDelete: Cascade)
+  unit               Unit             @relation(fields: [unitId], references: [id])
+  vehicleCategory    VehicleCategory? @relation(fields: [vehicleCategoryId], references: [id])
+  tiers              RateTier[]
+
+  @@index([materialCategoryId, unitId, vehicleCategoryId])
+  @@map("rate_cards")
+}
+
+/// Quantity tiers (old ItemRateTier).
+model RateTier {
+  id         String   @id @default(uuid()) @db.Uuid
+  rateCardId String   @map("rate_card_id") @db.Uuid
+  minQty     Float    @map("min_qty")
+  maxQty     Float?   @map("max_qty")
+  rateSantim Int      @map("rate_santim")
+  rateCard   RateCard @relation(fields: [rateCardId], references: [id], onDelete: Cascade)
+
+  @@index([rateCardId])
+  @@map("rate_tiers")
+}
+
+/// Statutory taxes. VAT 15% = 1500 bps (old TripRule key vatRate).
+model TaxRule {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  name      String
+  rateBps   Int      @map("rate_bps")
+  isActive  Boolean  @default(true) @map("is_active")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("tax_rules")
+}
+
+/// Platform fee percentage (old TripRule key platformFeeRate).
+model PlatformFeeRule {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      String   @unique
+  rateBps   Int      @map("rate_bps")
+  isActive  Boolean  @default(true) @map("is_active")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("platform_fee_rules")
+}
+
+/// Surcharges and other trip rules (old TripRule keys serviceFees, roadAdjustments,
+/// seasonalRate, returnDistanceChargeable).
+/// kind SERVICE (e.g. fragile, liftgate, loading) | ROAD (road condition) | SEASONAL | FLAG
+model Surcharge {
+  id           String   @id @default(uuid()) @db.Uuid
+  kind         String
+  code         String
+  amountSantim Int      @default(0) @map("amount_santim")
+  rateBps      Int      @default(0) @map("rate_bps")
+  enabled      Boolean  @default(true)
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@unique([kind, code])
+  @@map("surcharges")
+}
+
+/// Catalog versions (old PricingVersion). A PUBLISHED version stores the frozen
+/// catalog snapshot and is never changed again (design 5.7).
+model CatalogVersion {
+  id          String    @id @default(uuid()) @db.Uuid
+  version     Int       @unique
+  /// DRAFT | PUBLISHED | ARCHIVED
+  status      String    @default("DRAFT")
+  notes       String?
+  snapshot    Json?
+  publishedAt DateTime? @map("published_at")
+  publishedBy String?   @map("published_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  @@map("catalog_versions")
+}
+
+/// Every computed quote (POST /quotes and order pricing).
+model Quote {
+  id               String   @id @default(uuid()) @db.Uuid
+  customerId       String?  @map("customer_id") @db.Uuid
+  catalogVersionId String?  @map("catalog_version_id") @db.Uuid
+  catalogVersion   Int      @map("catalog_version")
+  status           String
+  totalSantim      Int      @map("total_santim")
+  input            Json
+  result           Json
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  @@index([customerId, createdAt])
+  @@map("quotes")
+}
+
+/// Catalog change log (old CatalogAudit).
+model PriceAudit {
+  id          String   @id @default(uuid()) @db.Uuid
+  versionId   String?  @map("version_id") @db.Uuid
+  entity      String
+  entityId    String?  @map("entity_id")
+  /// CREATE | UPDATE | DELETE | PUBLISH | RETIRE
+  action      String
+  oldValue    Json?    @map("old_value")
+  newValue    Json?    @map("new_value")
+  reason      String?
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("price_audit")
+}
+
+// ============================================================ messaging / idempotency
+
+model OutboxEvent {
+  id          String    @id @db.Uuid
+  topic       String
+  eventType   String    @map("event_type")
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  sentAt      DateTime? @map("sent_at")
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
+
+model ProcessedEvent {
+  eventId     String   @map("event_id") @db.Uuid
+  consumer    String
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer])
+  @@map("processed_events")
+}
+
+model IdempotencyKey {
+  key          String
+  scope        String
+  requestHash  String   @map("request_hash")
+  statusCode   Int      @map("status_code")
+  responseBody Json     @map("response_body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@id([key, scope])
+  @@map("idempotency_keys")
+}
