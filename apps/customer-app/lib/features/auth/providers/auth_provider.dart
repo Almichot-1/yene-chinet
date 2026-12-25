@@ -488,7 +488,8 @@ class AuthNotifier extends Notifier<AuthState> {
       if (accessToken == null || _isLoggingOut) {
         if (retryCount < 3 && !_isLoggingOut) {
           await Future.delayed(const Duration(seconds: 2));
-          return _registerFcmToken(retryCount + 1);
+          await _registerFcmToken(retryCount + 1);
+          return;
         }
         return;
       }
@@ -502,7 +503,8 @@ class AuthNotifier extends Notifier<AuthState> {
           }
           if (retryCount < 3) {
             await Future.delayed(const Duration(seconds: 5));
-            return _registerFcmToken(retryCount + 1);
+            await _registerFcmToken(retryCount + 1);
+            return;
           }
         }
       }
