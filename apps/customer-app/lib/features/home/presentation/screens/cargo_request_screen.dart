@@ -50,12 +50,8 @@ class _CargoItemDraft {
   String? unitId;
   final TextEditingController quantityController;
 
-  _CargoItemDraft({
-    this.parentCategoryId,
-    this.subcategoryId,
-    this.unitId,
-    String initialQuantity = '1',
-  }) : quantityController = TextEditingController(text: initialQuantity);
+  _CargoItemDraft({String initialQuantity = '1'})
+      : quantityController = TextEditingController(text: initialQuantity);
 
   String? get materialCategoryId => subcategoryId ?? parentCategoryId;
 
@@ -1822,132 +1818,6 @@ class _CargoRequestScreenState extends ConsumerState<CargoRequestScreen> {
               horizontal: 16,
               vertical: 14,
             ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildWeightField() {
-    final appColors = context.appColors;
-    final showError = _showValidationErrors && _weightKgValue <= 0;
-
-    final label = context.tr('cargo.request.cargoWeight');
-    String formatInputValue() {
-      if (_weightUnit == 'kg') {
-        return _weightKgValue > 0
-            ? _weightKgValue.toStringAsFixed(_weightKgValue % 1 == 0 ? 0 : 2)
-            : '';
-      }
-      return _weightKgValue > 0
-          ? (_weightKgValue / 1000).toStringAsFixed(2)
-          : '';
-    }
-
-    void syncControllerFromKg() {
-      _weightKgController.text = formatInputValue();
-    }
-
-    void changeUnit(String unit) {
-      if (unit == _weightUnit) {
-        return;
-      }
-      setState(() {
-        _weightUnit = unit;
-        syncControllerFromKg();
-      });
-    }
-
-    Widget buildUnitDropdown() {
-      return PopupMenuButton<String>(
-        tooltip: context.tr('cargo.request.selectWeightUnit'),
-        padding: EdgeInsets.zero,
-        onSelected: (value) => changeUnit(value),
-        itemBuilder: (context) => [
-          const PopupMenuItem(value: 'kg', child: Text('kg')),
-          PopupMenuItem(
-            value: 'tons',
-            child: Text(context.tr('cargo.request.tonsUnit')),
-          ),
-        ],
-        child: Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
-          ),
-          child: const Center(
-            child: Icon(Icons.arrow_drop_down_rounded, size: 20),
-          ),
-        ),
-      );
-    }
-
-    Widget buildWeightInput() {
-      return TextField(
-        controller: _weightKgController,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
-        onChanged: (value) {
-          final parsed = double.tryParse(value);
-          setState(() {
-            if (parsed == null || parsed <= 0) {
-              _weightKgValue = 0;
-              return;
-            }
-            _weightKgValue = _weightUnit == 'kg' ? parsed : parsed * 1000;
-          });
-        },
-        decoration: InputDecoration(
-          isDense: true,
-          hintText: _weightUnit == 'kg' ? '1200' : '1.20',
-          border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(vertical: 10),
-          hintStyle: TextStyle(color: appColors.secondaryText),
-        ),
-        style: TextStyle(
-          color: showError ? Colors.redAccent : appColors.primaryText,
-          fontSize: 16,
-          fontWeight: FontWeight.w700,
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            color: appColors.secondaryText,
-            fontSize: 10,
-            letterSpacing: 1.2,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: appColors.surfaceVariant,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: showError ? Colors.redAccent : appColors.outline,
-              width: 1.0,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.scale_outlined, color: appColors.accent, size: 20),
-              const SizedBox(width: 10),
-              Expanded(child: buildWeightInput()),
-              const SizedBox(width: 8),
-              SizedBox(width: 36, child: buildUnitDropdown()),
-            ],
           ),
         ),
       ],
