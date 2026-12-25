@@ -1,0 +1,311 @@
+// Payment and Wallet Service — payment_db (design Sections 5.10 and 7.1)
+// Payment tables: payments, payment_attempts, refunds, webhook_events, idempotency_keys,
+//                 reconciliation_runs, outbox_events
+// Wallet tables:  wallets, ledger_accounts, ledger_entries, ledger_transactions,
+//                 withdrawals, withdrawal_methods, payout_batches
+// All money is integer santim (1 ETB = 100 santim). Never floats.
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------------------------------------------------ payments
+
+/// One payment per order. Each checkout call is an attempt with its own tx_ref.
+model Payment {
+  id                String    @id @default(uuid()) @db.Uuid
+  orderId           String    @unique @map("order_id") @db.Uuid
+  customerId        String    @map("customer_id") @db.Uuid
+  provider          String    @default("CHAPA")
+  /// PENDING | SUCCEEDED | FAILED | REFUND_PENDING | PARTIALLY_REFUNDED | REFUNDED
+  status            String    @default("PENDING")
+  /// Snapshot of the order quote at checkout (design 7.3: a payment keeps the amount it charged)
+  amountSantim      Int       @map("amount_santim")
+  subtotalSantim    Int       @map("subtotal_santim")
+  vatSantim         Int       @map("vat_santim")
+  platformFeeSantim Int       @map("platform_fee_santim")
+  currency          String    @default("ETB")
+  refundedSantim    Int       @default(0) @map("refunded_santim")
+  /// tx_ref of the attempt that succeeded
+  txRef             String?   @unique @map("tx_ref")
+  /// Driver credit held while a dispute is open (design 6.5 step 9)
+  disputeHold       Boolean   @default(false) @map("dispute_hold")
+  /// Set when order.cancelled arrives while unpaid: a late success is refunded at once (old auto-refund rule)
+  orderCancelledAt  DateTime? @map("order_cancelled_at")
+  failureReason     String?   @map("failure_reason")
+  succeededAt       DateTime? @map("succeeded_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  attempts PaymentAttempt[]
+  refunds  Refund[]
+
+  @@index([customerId, status])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model PaymentAttempt {
+  id               String    @id @default(uuid()) @db.Uuid
+  paymentId        String    @map("payment_id") @db.Uuid
+  /// yc-{orderId}-{random}, unique per attempt (design 5.10)
+  txRef            String    @unique @map("tx_ref")
+  /// INITIATED | SUCCEEDED | FAILED | ABANDONED
+  status           String    @default("INITIATED")
+  checkoutUrl      String?   @map("checkout_url")
+  providerResponse Json?     @map("provider_response")
+  verifiedAt       DateTime? @map("verified_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  payment          Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId, createdAt])
+  @@map("payment_attempts")
+}
+
+model Refund {
+  id               String    @id @default(uuid()) @db.Uuid
+  paymentId        String    @map("payment_id") @db.Uuid
+  orderId          String    @map("order_id") @db.Uuid
+  amountSantim     Int       @map("amount_santim")
+  reason           String?
+  /// Business source that asked for the refund — one refund per (payment, source) = idempotency.
+  /// ORDER_CANCELLED | DISPUTE:<disputeId> | ADMIN:<idempotency key>
+  source           String
+  /// PENDING | SUCCEEDED | FAILED
+  status           String    @default("PENDING")
+  /// Deterministic reference sent to Chapa (provider-side idempotency)
+  reference        String    @unique
+  attempts         Int       @default(0)
+  lastError        String?   @map("last_error")
+  driverAdjustmentSantim Int @default(0) @map("driver_adjustment_santim")
+  providerResponse Json?     @map("provider_response")
+  completedAt      DateTime? @map("completed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  payment          Payment   @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentId, source])
+  @@index([status])
+  @@map("refunds")
+}
+
+/// Raw Chapa callbacks, stored before processing (design 5.10, 9.3). Repeats are ignored by event_key.
+model WebhookEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  provider    String    @default("CHAPA")
+  /// sha256 of the raw body — repeated deliveries collapse to one row
+  eventKey    String    @unique @map("event_key")
+  txRef       String?   @map("tx_ref")
+  status      String?
+  signatureOk Boolean   @map("signature_ok")
+  rawBody     String    @map("raw_body")
+  headers     Json?
+  /// RECEIVED | PROCESSED | IGNORED | REJECTED | FAILED
+  outcome     String    @default("RECEIVED")
+  error       String?
+  receivedAt  DateTime  @default(now()) @map("received_at")
+  processedAt DateTime? @map("processed_at")
+
+  @@index([txRef])
+  @@map("webhook_events")
+}
+
+model IdempotencyKey {
+  key          String
+  scope        String
+  requestHash  String   @map("request_hash")
+  statusCode   Int      @map("status_code")
+  responseBody Json     @map("response_body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@id([key, scope])
+  @@map("idempotency_keys")
+}
+
+model ReconciliationRun {
+  id             String    @id @default(uuid()) @db.Uuid
+  /// DAILY | REFUNDS
+  kind           String
+  /// RUNNING | COMPLETED | FAILED
+  status         String    @default("RUNNING")
+  checkedCount   Int       @default(0) @map("checked_count")
+  mismatchCount  Int       @default(0) @map("mismatch_count")
+  fixedCount     Int       @default(0) @map("fixed_count")
+  details        Json?
+  startedAt      DateTime  @default(now()) @map("started_at")
+  finishedAt     DateTime? @map("finished_at")
+
+  @@index([kind, startedAt])
+  @@map("reconciliation_runs")
+}
+
+// ------------------------------------------------------------------ wallet + ledger
+
+/// One wallet per user (driver or agent). The balance is the sum of posted entries on its
+/// ledger account; balance_santim is a cache rebuilt nightly (design 5.10).
+model Wallet {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @map("user_id") @db.Uuid
+  ledgerAccountId String   @unique @map("ledger_account_id") @db.Uuid
+  currency        String   @default("ETB")
+  balanceSantim   Int      @default(0) @map("balance_santim")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  ledgerAccount LedgerAccount @relation(fields: [ledgerAccountId], references: [id])
+
+  @@map("wallets")
+}
+
+model LedgerAccount {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// PLATFORM_CASH | PLATFORM_CLEARING | PLATFORM_REVENUE | VAT_PAYABLE | PLATFORM_COMMISSION_EXPENSE |
+  /// PLATFORM_REFUNDS | PLATFORM_PAYOUTS | PLATFORM_ADJUSTMENTS | WALLET:<userId>
+  code        String   @unique
+  /// ASSET | LIABILITY | REVENUE | EXPENSE
+  type        String
+  name        String
+  ownerUserId String?  @map("owner_user_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  entries LedgerEntry[]
+  wallet  Wallet?
+
+  @@map("ledger_accounts")
+}
+
+/// A balanced group of entries. `reference` makes each business posting happen once.
+model LedgerTransaction {
+  id          String    @id @default(uuid()) @db.Uuid
+  /// PAYMENT_CAPTURE | DELIVERY_PAYOUT | REFUND | REVERSAL | COMMISSION | WITHDRAWAL_PAYOUT | ADJUSTMENT
+  kind        String
+  reference   String    @unique
+  orderId     String?   @map("order_id") @db.Uuid
+  paymentId   String?   @map("payment_id") @db.Uuid
+  /// Driver credit held during a dispute: HELD | RELEASED | null
+  holdStatus  String?   @map("hold_status")
+  reversesId  String?   @map("reverses_id") @db.Uuid
+  description String?
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  entries LedgerEntry[]
+
+  @@index([orderId])
+  @@index([kind, createdAt])
+  @@map("ledger_transactions")
+}
+
+/// Append-only (an UPDATE/DELETE trigger in the migration rejects changes).
+model LedgerEntry {
+  id            String            @id @default(uuid()) @db.Uuid
+  transactionId String            @map("transaction_id") @db.Uuid
+  accountId     String            @map("account_id") @db.Uuid
+  /// DEBIT | CREDIT
+  direction     String
+  amountSantim  Int               @map("amount_santim")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id])
+  account       LedgerAccount     @relation(fields: [accountId], references: [id])
+
+  @@index([accountId, createdAt])
+  @@index([transactionId])
+  @@map("ledger_entries")
+}
+
+model Withdrawal {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  walletId         String    @map("wallet_id") @db.Uuid
+  amountSantim     Int       @map("amount_santim")
+  currency         String    @default("ETB")
+  /// PENDING | APPROVED | PAID | REJECTED
+  status           String    @default("PENDING")
+  /// bank_transfer | mobile_money
+  method           String
+  bankName         String?   @map("bank_name")
+  accountNumber    String?   @map("account_number")
+  accountHolder    String?   @map("account_holder")
+  phone            String?
+  /// Bank transfers: bank reference number; mobile money: provider transaction id (old rule)
+  bankReference    String?   @map("bank_reference")
+  transactionId    String?   @map("transaction_id")
+  rejectionReason  String?   @map("rejection_reason")
+  ledgerTxId       String?   @map("ledger_tx_id") @db.Uuid
+  payoutBatchId    String?   @map("payout_batch_id") @db.Uuid
+  processedBy      String?   @map("processed_by") @db.Uuid
+  processedAt      DateTime? @map("processed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  payoutBatch PayoutBatch? @relation(fields: [payoutBatchId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@map("withdrawals")
+}
+
+model WithdrawalMethod {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  method        String
+  bankName      String?  @map("bank_name")
+  accountNumber String?  @map("account_number")
+  accountHolder String?  @map("account_holder")
+  phone         String?
+  isDefault     Boolean  @default(false) @map("is_default")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("withdrawal_methods")
+}
+
+/// Manual payouts grouped for reporting. Automatic bank payout is out of scope for release 1 (design 5.10).
+model PayoutBatch {
+  id          String       @id @default(uuid()) @db.Uuid
+  status      String       @default("OPEN")
+  totalSantim Int          @default(0) @map("total_santim")
+  count       Int          @default(0)
+  createdBy   String?      @map("created_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at")
+  closedAt    DateTime?    @map("closed_at")
+  withdrawals Withdrawal[]
+
+  @@map("payout_batches")
+}
+
+// ------------------------------------------------------------------ messaging
+
+model OutboxEvent {
+  id          String    @id @db.Uuid
+  topic       String
+  eventType   String    @map("event_type")
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  sentAt      DateTime? @map("sent_at")
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
+
+model ProcessedEvent {
+  eventId     String   @map("event_id") @db.Uuid
+  consumer    String
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer])
+  @@map("processed_events")
+}

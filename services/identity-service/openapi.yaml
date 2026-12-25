@@ -1,0 +1,137 @@
+openapi: 3.1.0
+info:
+  title: Identity Service
+  version: 1.0.0
+  description: Accounts, login, OTP, tokens, roles and sessions (design 5.3). Public paths are under /api/v1 at the API Gateway.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Through the API Gateway
+  - url: http://localhost:3010
+    description: Direct (cluster only)
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceToken: { type: http, scheme: bearer, description: Short-lived HS256 service token (audience identity-service) }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: INVALID_CREDENTIALS }
+            message: { type: string }
+            details: { type: object }
+            requestId: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        fullName: { type: string }
+        phone: { type: string, example: "+251911223344" }
+        email: { type: [string, "null"] }
+        role: { type: string, enum: [CUSTOMER, DRIVER, AGENT, FLEET_OWNER, ADMIN, SUPER_ADMIN] }
+        roles: { type: array, items: { type: string } }
+        status: { type: string, enum: [PENDING, ACTIVE, SUSPENDED, REJECTED] }
+        locale: { type: string, enum: [en, am, om, ti] }
+        orgId: { type: [string, "null"] }
+        lastLoginAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+    Tokens:
+      type: object
+      properties:
+        access: { type: object, properties: { token: { type: string }, expires: { type: string, format: date-time } } }
+        refresh: { type: object, properties: { token: { type: string }, expires: { type: string, format: date-time } } }
+    AuthResult:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+        data: { type: object, properties: { user: { $ref: "#/components/schemas/User" }, tokens: { $ref: "#/components/schemas/Tokens" } } }
+  responses:
+    Error: { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+paths:
+  /auth/register:
+    post:
+      summary: Register with phone (sends OTP). Public.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fullName, phone, password]
+              properties:
+                fullName: { type: string }
+                phone: { type: string }
+                password: { type: string, description: 4-digit PIN (old app rule) }
+                email: { type: string }
+                role: { type: string, enum: [CUSTOMER, DRIVER, FLEET_OWNER, customer, company, driver, fleet_owner] }
+                companyName: { type: string }
+                tinNumber: { type: string }
+                locale: { type: string }
+      responses: { "201": { description: Registered }, "409": { $ref: "#/components/responses/Error" } }
+  /auth/otp/send:
+    post:
+      summary: Send or resend OTP (rate limited). Public.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { phone: { type: string }, purpose: { type: string, enum: [REGISTER, LOGIN, PASSWORD_RESET] } } } } } }
+      responses: { "200": { description: Sent if registered }, "429": { $ref: "#/components/responses/Error" } }
+  /auth/otp/verify:
+    post:
+      summary: Verify phone, set account ACTIVE, return tokens. Public.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { phone: { type: string }, code: { type: string } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AuthResult" } } } } }
+  /auth/login:
+    post:
+      summary: Phone (or staff email) + password login. Lockout after 5 failures / 15 min. Public.
+      requestBody: { content: { application/json: { schema: { type: object, properties: { phone: { type: string }, email: { type: string }, password: { type: string } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AuthResult" } } } }, "401": { $ref: "#/components/responses/Error" }, "429": { $ref: "#/components/responses/Error" } }
+  /auth/login/otp:
+    post:
+      summary: Passwordless OTP login (request the code with /auth/otp/send purpose=LOGIN). Public.
+      responses: { "200": { description: OK } }
+  /auth/google:
+    post:
+      summary: Google OAuth login with an idToken. New users must verify a phone. Public.
+      responses: { "200": { description: "Tokens or { requiresPhoneVerification, pendingToken }" } }
+  /auth/google/url: { get: { summary: Google consent URL. Public., responses: { "200": { description: OK } } } }
+  /auth/google/callback:
+    get: { summary: Exchange Google code (query). Public., responses: { "200": { description: OK } } }
+    post: { summary: Exchange Google code (body). Public., responses: { "200": { description: OK } } }
+  /auth/google/verify-phone:
+    post: { summary: Send OTP (no code) or complete Google signup (with code). Public., responses: { "200": { description: OK } } }
+  /auth/refresh:
+    post:
+      summary: Rotate refresh token; reuse of a rotated token revokes the family.
+      requestBody: { content: { application/json: { schema: { type: object, required: [refreshToken], properties: { refreshToken: { type: string } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/AuthResult" } } } }, "401": { $ref: "#/components/responses/Error" } }
+  /auth/logout:
+    post:
+      summary: Revoke the session (by refresh token, or by the access token when no body is sent).
+      security: [{ bearer: [] }]
+      responses: { "200": { description: OK } }
+  /auth/forgot-password:
+    post: { summary: Old feature. Send a reset OTP if the account exists. Public., responses: { "200": { description: OK } } }
+  /auth/reset-password:
+    post: { summary: "Old feature. Reset with {phone, token(OTP), newPassword}. Public.", responses: { "200": { description: OK } } }
+  /users/me:
+    get: { summary: Current account and role, security: [{ bearer: [] }], responses: { "200": { description: OK } } }
+  /users/{id}:
+    get: { summary: Account lookup (Internal / Admin), security: [{ bearer: [] }, { serviceToken: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: OK } } }
+  /admin/users/{id}/suspend:
+    post: { summary: Freeze an account (Admin). Publishes identity.user.suspended., security: [{ bearer: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: OK } } }
+  /admin/users/{id}/roles:
+    patch: { summary: Change role (Admin; SUPER_ADMIN only for SUPER_ADMIN). Publishes identity.roles_changed., security: [{ bearer: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: OK } } }
+  /admin/users/{id}/status:
+    patch: { summary: Old feature. Set status (pending|verified|suspended|rejected or design values)., security: [{ bearer: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: OK } } }
+  /internal/users/{id}/validate:
+    get: { summary: For the gateway (cached 60 s there), security: [{ serviceToken: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: "{ id, role, orgId, status, active }" } } }
+  /internal/users/{id}: { get: { summary: Account, security: [{ serviceToken: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: OK } } } }
+  /internal/users/{id}/contact: { get: { summary: "{ fullName, phone, email, locale } for Notification", security: [{ serviceToken: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: OK } } } }
+  /internal/users/{id}/org: { patch: { summary: "Fleet sets { orgId }", security: [{ serviceToken: [] }], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { "200": { description: OK } } } }
+  /internal/users/lookup: { get: { summary: "By phone or email", security: [{ serviceToken: [] }], responses: { "200": { description: OK } } } }
+  /internal/users:
+    get: { summary: "Search (search, role, status, ids, page, limit)", security: [{ serviceToken: [] }], responses: { "200": { description: Paged } } }
+    post: { summary: "Create an ACTIVE account for agent/admin flows; sends a start-link SMS", security: [{ serviceToken: [] }], responses: { "201": { description: "{ user, created }" } } }
+  /health/live: { get: { summary: Liveness, responses: { "200": { description: OK } } } }
+  /health/ready: { get: { summary: Readiness (DB, Kafka), responses: { "200": { description: OK }, "503": { description: Not ready } } } }

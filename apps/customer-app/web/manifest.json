@@ -1,0 +1,12 @@
+{
+  "name": "Yene Chinet Customer",
+  "short_name": "Yene Chinet Customer",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
+  "description": "A new Flutter project.",
+  "orientation": "portrait-primary",
+  "prefer_related_applications": false,
+  "icons": []
+}

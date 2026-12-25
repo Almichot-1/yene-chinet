@@ -1,0 +1,417 @@
+.fleet-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px 16px;
+}
+
+.overview-head h1 {
+  color: var(--dark-blue);
+  font-size: 30px;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-weight: 800;
+}
+
+.overview-head p {
+  margin-top: 4px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.fleet-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.fleet-metric-card {
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-height: 146px;
+  position: relative;
+  overflow: hidden;
+}
+
+.fleet-metric-card header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: relative;
+  z-index: 2;
+}
+
+.fleet-metric-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(var(--orange-rgb), 0.16);
+  color: var(--orange);
+}
+
+.fleet-metric-card.tone-accent .fleet-metric-icon {
+  background: rgba(var(--orange-rgb), 0.22);
+  color: var(--orange);
+}
+
+.fleet-metric-card h3 {
+  color: var(--dark-blue);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.metric-main {
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  position: relative;
+  z-index: 2;
+}
+
+.metric-main strong {
+  color: var(--dark-blue);
+  font-size: 34px;
+  line-height: 1;
+  font-weight: 800;
+}
+
+.metric-main span {
+  color: #6b7280;
+  font-weight: 600;
+}
+
+.fleet-metric-card footer {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+  z-index: 2;
+}
+
+.metric-delta {
+  color: var(--dark-blue);
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.fleet-metric-card footer p {
+  color: #64748b;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.metric-bg-icon {
+  display: none;
+}
+
+.metric-progress {
+  margin-top: 10px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(var(--dark-blue-rgb), 0.12);
+  overflow: hidden;
+}
+
+.metric-progress > div {
+  height: 100%;
+  background: var(--orange);
+}
+
+.metric-avatars {
+  margin-top: 8px;
+  display: inline-flex;
+}
+
+.metric-avatars span {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2px solid #fff;
+  background: linear-gradient(135deg, var(--dark-blue), var(--orange));
+  margin-right: -6px;
+}
+
+.fleet-panels-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(320px, 0.8fr);
+  gap: 16px;
+}
+
+.fleet-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.panel-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  border-bottom: 1px solid var(--line);
+  padding: 14px 16px;
+}
+
+.panel-heading h2 {
+  color: var(--dark-blue);
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.view-map {
+  border: none;
+  background: transparent;
+  color: var(--dark-blue);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.map-surface {
+  background: rgba(var(--dark-blue-rgb), 0.14);
+  height: 240px;
+  margin: 0 16px 16px;
+  border-radius: 0 0 12px 12px;
+  position: relative;
+  overflow: hidden;
+}
+
+.map-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+}
+
+.map-marker.truck {
+  background: var(--orange);
+  color: #fff;
+}
+
+.map-marker.alert {
+  background: var(--bright-red);
+  color: #fff;
+}
+
+.map-alert-card {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.alert-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: var(--bright-red);
+  background: rgba(var(--bright-red-rgb), 0.12);
+}
+
+.map-alert-card p {
+  text-transform: uppercase;
+  color: var(--bright-red);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  font-weight: 800;
+}
+
+.map-alert-card strong {
+  color: var(--dark-blue);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.map-alert-card button {
+  margin-left: auto;
+  border: none;
+  border-radius: 10px;
+  min-height: 32px;
+  padding: 0 14px;
+  background: var(--dark-blue);
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.recent-activity-panel {
+  padding-bottom: 10px;
+}
+
+.activity-more {
+  border: none;
+  background: transparent;
+  color: var(--dark-blue);
+  cursor: pointer;
+}
+
+.activity-more svg {
+  color: var(--orange);
+}
+
+.activity-list {
+  padding: 6px 16px 4px;
+  display: flex;
+  flex-direction: column;
+}
+
+.activity-item {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.activity-marker {
+  margin-top: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.activity-marker.blue {
+  background: var(--orange);
+}
+
+.activity-marker.orange {
+  background: var(--dark-blue);
+}
+
+.activity-marker.gray {
+  background: rgba(var(--dark-blue-rgb), 0.45);
+}
+
+.activity-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.activity-title-row strong {
+  color: var(--dark-blue);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.activity-title-row p {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.activity-detail {
+  margin-top: 2px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.activity-badge {
+  margin-top: 8px;
+  display: inline-flex;
+  min-height: 22px;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.activity-badge.success {
+  color: var(--green);
+  background: rgba(var(--green-rgb), 0.14);
+}
+
+.activity-assignee {
+  margin-top: 8px;
+  color: var(--dark-blue);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+@media (max-width: 1120px) {
+  .fleet-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fleet-panels-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .overview-head h1,
+  .panel-heading h2 {
+    font-size: 24px;
+  }
+}
+
+@media (max-width: 720px) {
+  .fleet-content {
+    padding: 12px;
+  }
+
+  .fleet-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .overview-head h1,
+  .panel-heading h2 {
+    font-size: 21px;
+  }
+
+  .map-alert-card {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+  }
+
+  .map-alert-card button {
+    grid-column: 2;
+    margin-left: 0;
+    width: fit-content;
+  }
+}
+
+@media (max-width: 430px) {
+  .overview-head h1,
+  .panel-heading h2 {
+    font-size: 19px;
+  }
+
+  .fleet-metric-card {
+    min-height: auto;
+  }
+
+  .metric-main strong {
+    font-size: 30px;
+  }
+
+  .map-surface {
+    height: 240px;
+    margin: 0 12px 12px;
+  }
+
+  .map-alert-card {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    padding: 8px;
+  }
+}

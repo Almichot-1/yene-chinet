@@ -1,0 +1,572 @@
+openapi: 3.1.0
+info:
+  title: Yene-Chinet Order and Pricing Service
+  version: 1.0.0
+  description: |
+    Freight orders, their lifecycle (design 7.2 state machine) and their price (design 5.7).
+    Public paths are served by the API Gateway under `/api/v1`; this service serves them
+    without the prefix. All money is integer santim (1 ETB = 100 santim) with `currency: ETB`.
+    Errors use `{ error: { code, message, details, requestId } }`.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Through the API Gateway
+  - url: http://localhost:3050
+    description: Direct (inside the cluster)
+security:
+  - bearerAuth: []
+tags:
+  - name: orders
+  - name: pricing
+  - name: admin-orders
+  - name: admin-pricing
+  - name: fleet
+  - name: internal
+  - name: health
+
+paths:
+  /orders:
+    post:
+      tags: [orders]
+      summary: Create draft order and get a quote in one call (Customer)
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/CreateOrder' } } }
+      responses:
+        '201': { $ref: '#/components/responses/Order' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [orders]
+      summary: List own orders (Customer; drivers see orders assigned to them)
+      parameters:
+        - { name: status, in: query, schema: { type: string }, description: 'A status, a comma list, or `active`' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { $ref: '#/components/responses/OrderList' }
+  /orders/active-count:
+    get:
+      tags: [orders]
+      summary: Number of own orders in ASSIGNED, PICKED_UP or IN_TRANSIT (old /shipments/active-count)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/CountEnvelope' } } } }
+  /orders/photos/upload-url:
+    post:
+      tags: [orders]
+      summary: Pre-signed upload URL for a cargo photo (replaces old /uploads/image)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contentType, sizeBytes]
+              properties:
+                contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }
+                sizeBytes: { type: integer, maximum: 5242880 }
+      responses:
+        '200': { description: Upload instructions (PUT the file, then send `key` in `cargoPhotos`), content: { application/json: { schema: { $ref: '#/components/schemas/PresignedUploadEnvelope' } } } }
+        '422': { $ref: '#/components/responses/Error' }
+  /orders/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [orders]
+      summary: Full order detail with status history (owner, driver on order, org fleet owner, admin)
+      responses:
+        '200': { $ref: '#/components/responses/Order' }
+        '404': { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [orders]
+      summary: Edit while DRAFT or QUOTED; a new quote is made
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/UpdateOrder' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Order' }
+        '409': { $ref: '#/components/responses/Error' }
+  /orders/{id}/checkout:
+    parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+    post:
+      tags: [orders]
+      summary: Start payment for the quoted amount (returns the Chapa checkout URL)
+      responses:
+        '200':
+          description: Checkout started
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - properties:
+                      data:
+                        type: object
+                        properties:
+                          orderId: { type: string, format: uuid }
+                          paymentId: { type: string, format: uuid }
+                          checkoutUrl: { type: string, format: uri }
+                          txRef: { type: string }
+                          status: { type: string }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /orders/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [orders]
+      summary: Cancel; refund if paid. Reason required after ASSIGNED; after pickup use a dispute (422 USE_DISPUTE)
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { reason: { type: string, maxLength: 500 } } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Order' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /orders/{id}/confirm-pickup:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [orders]
+      summary: Customer confirms the pickup handover (order must be ASSIGNED)
+      responses:
+        '200': { $ref: '#/components/responses/Order' }
+        '409': { $ref: '#/components/responses/Error' }
+  /orders/{id}/confirm-delivery:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [orders]
+      summary: Customer confirms the delivery handover (replaces old PUT /shipments/:id/customer-confirm)
+      responses:
+        '200': { $ref: '#/components/responses/Order' }
+        '409': { $ref: '#/components/responses/Error' }
+  /orders/{id}/counter-offer:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [orders]
+      summary: Bounded counter-offer (within +/-15% of the quoted total). Customer while QUOTED, driver while ASSIGNED
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [amountSantim], properties: { amountSantim: { type: integer }, note: { type: string } } } } }
+      responses:
+        '201': { description: Recorded }
+        '422': { $ref: '#/components/responses/Error' }
+  /orders/{id}/retry-match:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [orders]
+      summary: Search again after NO_DRIVER
+      responses:
+        '200': { $ref: '#/components/responses/Order' }
+        '409': { $ref: '#/components/responses/Error' }
+  /orders/{id}/track:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [orders]
+      summary: Order, status history and live trip (old /shipments/:id/track)
+      responses:
+        '200': { description: OK }
+  /orders/{id}/contract:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [orders]
+      summary: Short-lived signed URL of the contract PDF (404 CONTRACT_NOT_READY while generating)
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { type: object, properties: { url: { type: string }, expiresInSeconds: { type: integer } } } } }] } } } }
+        '404': { $ref: '#/components/responses/Error' }
+
+  /quotes:
+    post:
+      tags: [pricing]
+      summary: Calculate a quote (Customer, Internal). Replaces old /pricing/quote and /shipments/estimate-price
+      description: |
+        With `items`: catalog engine (line items, subtotal, VAT, platform fee, rounding, total, version).
+        Without `items`: the old weight/volume formula (`legacy: true`). `mode: auto` returns one quote per
+        active vehicle category. Give `pickup` + `dropoff` to let the server compute the distance (OSRM, or
+        straight line x road factor with `distanceEstimated: true`).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/QuoteRequest' } } }
+      responses:
+        '200': { description: Quote, content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { $ref: '#/components/schemas/Quote' } } }] } } } }
+        '400': { $ref: '#/components/responses/Error' }
+  /quotes/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [pricing]
+      summary: Quote snapshot (owner or admin)
+      responses:
+        '200': { description: OK }
+        '404': { $ref: '#/components/responses/Error' }
+  /pricing/catalog:
+    get:
+      tags: [pricing]
+      summary: Active (published) catalog for the apps
+      security: []
+      responses:
+        '200': { description: OK }
+
+  /admin/orders:
+    get:
+      tags: [admin-orders]
+      summary: Search all orders (status, cargoType, search, customerId, driverId, from, to)
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { $ref: '#/components/responses/OrderList' }
+  /admin/orders/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [admin-orders]
+      summary: Order with history, quote snapshots, counter-offers, trip and matching run
+      responses:
+        '200': { description: OK }
+  /admin/orders/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [admin-orders]
+      summary: Admin cancel with a required reason (old /admin/requests/:id/cancel)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 3 } } } } }
+      responses:
+        '200': { $ref: '#/components/responses/Order' }
+
+  /admin/pricing/catalog: { get: { tags: [admin-pricing], summary: Working draft catalog with versions, responses: { '200': { description: OK } } } }
+  /admin/pricing/vehicles:
+    get: { tags: [admin-pricing], summary: List vehicle categories, responses: { '200': { description: OK } } }
+    post: { tags: [admin-pricing], summary: Create or update (with id) a vehicle category, requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/VehicleCategory' } } } }, responses: { '201': { description: Saved } } }
+  /admin/pricing/vehicles/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch: { tags: [admin-pricing], summary: Edit a vehicle category, requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/VehicleCategory' } } } }, responses: { '200': { description: Saved } } }
+    delete: { tags: [admin-pricing], summary: Delete (or retire when referenced), responses: { '200': { description: Removed } } }
+  /admin/pricing/units:
+    get: { tags: [admin-pricing], summary: List units, responses: { '200': { description: OK } } }
+    post: { tags: [admin-pricing], summary: Create or update a unit, responses: { '201': { description: Saved } } }
+  /admin/pricing/units/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch: { tags: [admin-pricing], summary: Edit a unit, responses: { '200': { description: Saved } } }
+    delete: { tags: [admin-pricing], summary: Delete a unit (refused when used), responses: { '200': { description: Removed } } }
+  /admin/pricing/materials:
+    get: { tags: [admin-pricing], summary: Material categories with units and children, responses: { '200': { description: OK } } }
+    post: { tags: [admin-pricing], summary: Create or update a material category and its unit conversions, responses: { '201': { description: Saved } } }
+  /admin/pricing/materials/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch: { tags: [admin-pricing], summary: Edit a material category, responses: { '200': { description: Saved } } }
+    delete: { tags: [admin-pricing], summary: Delete (or retire when rates use it), responses: { '200': { description: Removed } } }
+  /admin/pricing/rates:
+    get: { tags: [admin-pricing], summary: Rate cards with tiers, responses: { '200': { description: OK } } }
+    post: { tags: [admin-pricing], summary: Create or update a rate card (rateSantim, tiers), requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/RateCard' } } } }, responses: { '201': { description: Saved } } }
+  /admin/pricing/rates/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    patch: { tags: [admin-pricing], summary: Edit a rate card, responses: { '200': { description: Saved } } }
+    delete: { tags: [admin-pricing], summary: Delete a rate card, responses: { '200': { description: Removed } } }
+  /admin/pricing/rates/publish:
+    post:
+      tags: [admin-pricing]
+      summary: Publish the working draft as a new immutable catalog version
+      requestBody: { content: { application/json: { schema: { type: object, properties: { notes: { type: string } } } } } }
+      responses: { '200': { description: Published }, '422': { $ref: '#/components/responses/Error' } }
+  /admin/pricing/trip-rules:
+    get: { tags: [admin-pricing], summary: 'VAT, platform fee and surcharges as [{key, value}]', responses: { '200': { description: OK } } }
+    post: { tags: [admin-pricing], summary: 'Set one rule: vatRate, platformFeeRate, seasonalRate (fractions), returnDistanceChargeable (bool), serviceFees, roadAdjustments (santim maps)', responses: { '201': { description: Saved } } }
+    patch: { tags: [admin-pricing], summary: 'Set several rules: { rules: { key: value } }', responses: { '200': { description: Saved } } }
+  /admin/pricing/preview:
+    post: { tags: [admin-pricing], summary: Price a request against the working draft, requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/QuoteRequest' } } } }, responses: { '200': { description: Quote } } }
+  /admin/pricing/versions:
+    get: { tags: [admin-pricing], summary: Version history, responses: { '200': { description: OK } } }
+    post: { tags: [admin-pricing], summary: Create a DRAFT version, responses: { '201': { description: Created } } }
+  /admin/pricing/versions/{id}/publish:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post: { tags: [admin-pricing], summary: Publish a DRAFT version (409 VERSION_IMMUTABLE otherwise), responses: { '200': { description: Published } } }
+  /admin/pricing/audit:
+    get: { tags: [admin-pricing], summary: Catalog change log (price_audit), parameters: [{ name: limit, in: query, schema: { type: integer } }], responses: { '200': { description: OK } } }
+  /admin/pricing/market-performance:
+    get: { tags: [admin-pricing], summary: First quote vs final price per vehicle category, responses: { '200': { description: OK } } }
+
+  /fleet/orgs/{orgId}/orders:
+    get:
+      tags: [fleet]
+      summary: Orders assigned to org drivers (FLEET_OWNER of that org, or admin)
+      parameters: [{ name: orgId, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { $ref: '#/components/responses/OrderList' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /internal/orders:
+    get:
+      tags: [internal]
+      summary: 'List snapshots: ?ids=a,b | customerId | driverId | orgId | status (service token)'
+      security: [{ serviceToken: [] }]
+      responses: { '200': { description: OK } }
+  /internal/orders/stats:
+    get: { tags: [internal], summary: '{active, today, byStatus}', security: [{ serviceToken: [] }], responses: { '200': { description: OK } } }
+  /internal/orders/{id}:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    get:
+      tags: [internal]
+      summary: Order snapshot (service token or admin). quote.platformFeeSantim includes the ETB rounding so subtotal + vat + platformFee = total
+      security: [{ serviceToken: [] }, { bearerAuth: [] }]
+      responses: { '200': { description: OK, content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { $ref: '#/components/schemas/InternalOrder' } } }] } } } } }
+  /internal/orders/{id}/assign:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [internal]
+      summary: Fleet assignment — offer the order to this driver first
+      security: [{ serviceToken: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [driverId, orgId], properties: { driverId: { type: string, format: uuid }, truckId: { type: string, format: uuid }, orgId: { type: string, format: uuid } } } } } }
+      responses: { '200': { description: OK }, '409': { $ref: '#/components/responses/Error' } }
+  /internal/orders/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    post:
+      tags: [internal]
+      summary: Cancel on behalf of Admin and Trust
+      security: [{ serviceToken: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string }, actorId: { type: string, format: uuid }, actorRole: { type: string } } } } } }
+      responses: { '200': { description: OK } }
+
+  /health/live: { get: { tags: [health], security: [], summary: Liveness, responses: { '200': { description: OK } } } }
+  /health/ready: { get: { tags: [health], security: [], summary: Readiness (database, Kafka), responses: { '200': { description: Ready }, '503': { description: Not ready } } } }
+  /metrics: { get: { tags: [health], security: [], summary: Prometheus metrics, responses: { '200': { description: OK } } } }
+
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT, description: 'RS256 access token from identity-service' }
+    serviceToken: { type: http, scheme: bearer, bearerFormat: JWT, description: 'HS256 service token, audience order-service' }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    Page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, maxLength: 200 } }
+  responses:
+    Error: { description: Error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    Order: { description: Order, content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { $ref: '#/components/schemas/Order' } } }] } } } }
+    OrderList: { description: Orders, content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { type: array, items: { $ref: '#/components/schemas/Order' } }, meta: { $ref: '#/components/schemas/PageMeta' } } }] } } } }
+  schemas:
+    Envelope:
+      type: object
+      properties: { success: { type: boolean, const: true }, message: { type: string }, data: {} }
+    PageMeta:
+      type: object
+      properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer } }
+    CountEnvelope:
+      allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { type: object, properties: { count: { type: integer } } } } }]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, examples: [INVALID_ORDER_STATE, USE_DISPUTE, REASON_REQUIRED, CAPACITY_EXCEEDED, IDEMPOTENCY_KEY_REQUIRED] }
+            message: { type: string }
+            details: { type: object }
+            requestId: { type: string }
+    OrderStatus:
+      type: string
+      enum: [DRAFT, QUOTED, AWAITING_PAYMENT, SEARCHING, NO_DRIVER, ASSIGNED, PICKED_UP, IN_TRANSIT, DELIVERED, COMPLETED, DISPUTED, REFUND_PENDING, REFUNDED, CANCELLED]
+    Location:
+      type: object
+      required: [latitude, longitude]
+      properties:
+        label: { type: [string, 'null'] }
+        addressLine1: { type: [string, 'null'] }
+        addressLine2: { type: [string, 'null'] }
+        city: { type: [string, 'null'] }
+        region: { type: [string, 'null'] }
+        country: { type: [string, 'null'], default: Ethiopia }
+        postalCode: { type: [string, 'null'] }
+        latitude: { type: number }
+        longitude: { type: number }
+    QuoteItem:
+      type: object
+      required: [materialCategoryId, unitId, quantity]
+      properties: { materialCategoryId: { type: string, format: uuid }, unitId: { type: string, format: uuid }, quantity: { type: number, exclusiveMinimum: 0 } }
+    CreateOrder:
+      type: object
+      required: [cargoType, pickup, destination]
+      properties:
+        cargoType: { type: string }
+        cargoDescription: { type: string }
+        vehicleCategory: { type: string, examples: [PICKUP, VAN, ISUZU, SINO_TRUCK] }
+        truckType: { type: string, description: 'Old enum PICKUP | MINI_TRUCK | MEDIUM_TRUCK | HEAVY_TRUCK' }
+        deliveryUrgency: { type: string }
+        scheduleType: { type: string, enum: [instant, scheduled] }
+        pickupSchedule: { type: string, format: date-time }
+        pickupWindowEnd: { type: string, format: date-time }
+        weightKg: { type: number }
+        volumeM3: { type: number }
+        fragile: { type: boolean }
+        requiresLiftgate: { type: boolean }
+        cargoPhotos: { type: array, maxItems: 10, items: { type: string }, description: storage keys from /orders/photos/upload-url }
+        items: { type: array, items: { $ref: '#/components/schemas/QuoteItem' } }
+        services: { oneOf: [{ type: array, items: { type: string } }, { type: object, additionalProperties: { type: boolean } }] }
+        roadCondition: { type: string }
+        seasonal: { type: boolean }
+        discountSantim: { type: integer }
+        pickup: { $ref: '#/components/schemas/Location' }
+        destination: { $ref: '#/components/schemas/Location' }
+    UpdateOrder:
+      description: Any CreateOrder field
+      allOf: [{ $ref: '#/components/schemas/CreateOrder' }]
+    QuoteBreakdown:
+      type: object
+      description: subtotal + vat + platformFee + rounding = total; total is a whole ETB (design 5.7 rule 8)
+      properties:
+        baseSantim: { type: integer }
+        distanceSantim: { type: integer }
+        itemsSantim: { type: integer }
+        servicesSantim: { type: integer }
+        adjustmentsSantim: { type: integer }
+        seasonalSantim: { type: integer }
+        discountsSantim: { type: integer }
+        subtotalSantim: { type: integer }
+        minimumApplied: { type: boolean }
+        vatSantim: { type: integer }
+        platformFeeSantim: { type: integer }
+        roundingSantim: { type: integer }
+        totalSantim: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              materialCategoryId: { type: string }
+              materialName: { type: string }
+              unitId: { type: string }
+              unitCode: { type: string }
+              quantity: { type: number }
+              appliedRateSantim: { type: [integer, 'null'] }
+              lineTotalSantim: { type: [integer, 'null'] }
+              rateSource: { type: string, enum: [SUBCATEGORY_VEHICLE, SUBCATEGORY_ALL, CATEGORY_VEHICLE, CATEGORY_ALL, MANUAL_REVIEW] }
+    QuoteRequest:
+      type: object
+      properties:
+        vehicleCategory: { type: string }
+        truckType: { type: string }
+        items: { type: array, items: { $ref: '#/components/schemas/QuoteItem' } }
+        distanceKm: { type: number }
+        pickup: { type: object, properties: { lat: { type: number }, lng: { type: number } } }
+        dropoff: { type: object, properties: { lat: { type: number }, lng: { type: number } } }
+        services: {}
+        fragile: { type: boolean }
+        requiresLiftgate: { type: boolean }
+        roadCondition: { type: string }
+        seasonal: { type: boolean }
+        discountSantim: { type: integer }
+        vehicleCapacityKg: { type: number }
+        vehicleCapacityM3: { type: number }
+        weightKg: { type: number, description: legacy no-items estimate }
+        volumeM3: { type: number, description: legacy no-items estimate }
+        mode: { type: string, enum: [fixed, auto] }
+    Quote:
+      type: object
+      properties:
+        id: { type: [string, 'null'] }
+        status: { type: string, enum: [OK, MANUAL_REVIEW, CAPACITY_EXCEEDED, CAPACITY_BELOW_MINIMUM] }
+        currency: { type: string, const: ETB }
+        pricingVersion: { type: integer }
+        pricingVersionId: { type: [string, 'null'] }
+        vehicleCategory: { type: [object, 'null'] }
+        distanceKm: { type: number }
+        distanceEstimated: { type: boolean }
+        breakdown: { $ref: '#/components/schemas/QuoteBreakdown' }
+        capacity: { type: [object, 'null'] }
+        warnings: { type: array, items: { type: string } }
+        confidence: { type: string, enum: [HIGH, LOW] }
+        range: { type: [object, 'null'], properties: { lowSantim: { type: integer }, highSantim: { type: integer }, sampleSize: { type: integer } } }
+        legacy: { type: boolean }
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        requestNo: { type: string }
+        customerId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        cargoType: { type: string }
+        pickup: { $ref: '#/components/schemas/Location' }
+        destination: { $ref: '#/components/schemas/Location' }
+        distanceKm: { type: number }
+        distanceEstimated: { type: boolean }
+        currency: { type: string }
+        subtotalSantim: { type: integer }
+        vatSantim: { type: integer }
+        platformFeeSantim: { type: integer }
+        roundingSantim: { type: integer }
+        totalSantim: { type: integer }
+        quote: { type: [object, 'null'] }
+        items: { type: array, items: { type: object } }
+        cargoPhotos: { type: array, items: { type: string } }
+        scheduleType: { type: string }
+        pickupSchedule: { type: [string, 'null'], format: date-time }
+        paymentId: { type: [string, 'null'] }
+        paid: { type: boolean }
+        driverId: { type: [string, 'null'] }
+        vehicleId: { type: [string, 'null'] }
+        tripId: { type: [string, 'null'] }
+        orgId: { type: [string, 'null'] }
+        contractAvailable: { type: boolean }
+        statusHistory: { type: array, items: { type: object, properties: { from: { type: [string, 'null'] }, to: { type: string }, actorRole: { type: string }, reason: { type: [string, 'null'] }, at: { type: string } } } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InternalOrder:
+      type: object
+      properties:
+        id: { type: string }
+        requestNo: { type: string }
+        customerId: { type: string }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        pickup: { type: object }
+        dropoff: { type: object }
+        quote:
+          type: object
+          properties:
+            subtotalSantim: { type: integer }
+            vatSantim: { type: integer }
+            platformFeeSantim: { type: integer }
+            roundingSantim: { type: integer }
+            totalSantim: { type: integer }
+            currency: { type: string }
+            catalogVersion: { type: integer }
+            lines: { type: array, items: { type: object } }
+        driverId: { type: [string, 'null'] }
+        vehicleId: { type: [string, 'null'] }
+        tripId: { type: [string, 'null'] }
+        orgId: { type: [string, 'null'] }
+        paymentId: { type: [string, 'null'] }
+    VehicleCategory:
+      type: object
+      properties:
+        code: { type: string }
+        name: { type: string }
+        baseFareSantim: { type: integer }
+        minimumFareSantim: { type: integer }
+        perKmRateSantim: { type: integer }
+        defaultWeightKg: { type: number }
+        defaultVolumeM3: { type: number }
+        minimumVolumeM3: { type: number }
+        minimumVolumeEnforcement: { type: string, enum: [BLOCK, WARN, OFF] }
+        isActive: { type: boolean }
+        sortOrder: { type: integer }
+    RateCard:
+      type: object
+      required: [materialCategoryId, unitId, rateSantim]
+      properties:
+        materialCategoryId: { type: string, format: uuid }
+        unitId: { type: string, format: uuid }
+        vehicleCategoryId: { type: [string, 'null'], format: uuid }
+        rateSantim: { type: integer }
+        effectiveFrom: { type: string, format: date-time }
+        effectiveTo: { type: [string, 'null'], format: date-time }
+        isActive: { type: boolean }
+        tiers: { type: array, items: { type: object, properties: { minQty: { type: number }, maxQty: { type: [number, 'null'] }, rateSantim: { type: integer } } } }
+    PresignedUploadEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - properties:
+            data:
+              type: object
+              properties:
+                fileId: { type: string }
+                key: { type: string }
+                uploadUrl: { type: string }
+                method: { type: string, const: PUT }
+                headers: { type: object }
+                expiresAt: { type: string, format: date-time }

@@ -1,0 +1,63 @@
+.truck-form {
+  background: #fff;
+  border: 1px solid #e3e7ee;
+  border-radius: 14px;
+  padding: 18px;
+  margin: 0 0 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.truck-form h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.truck-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.truck-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.truck-form input,
+.truck-form select {
+  border: 1px solid #d7dbe3;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.truck-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.truck-form-actions button {
+  border: 1px solid #d7dbe3;
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.truck-form-actions button[type="submit"] {
+  background: #f59e0b;
+  border-color: #f59e0b;
+  font-weight: 700;
+}
+
+.truck-form-error {
+  color: #b91c1c;
+  font-size: 12px;
+  margin: 0;
+}

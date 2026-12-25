@@ -1,0 +1,205 @@
+// Matching Service — matching_db (design Sections 5.8 and 7.1)
+// Owns: offers, offer_attempts, match_runs, driver_scores, surge_rules, match_config
+//       (+ outbox_events, processed_events, idempotency_keys)
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// One matching run per search of an order. A retry after NO_DRIVER starts a new run.
+/// Only one RUNNING run per order (partial unique index in the migration).
+model MatchRun {
+  id                String    @id @default(uuid()) @db.Uuid
+  orderId           String    @map("order_id") @db.Uuid
+  customerId        String?   @map("customer_id") @db.Uuid
+  /// RUNNING | ASSIGNED | EXHAUSTED | CANCELLED
+  status            String    @default("RUNNING")
+  /// AUTO | CUSTOMER_SELECTED | PREFERRED_DRIVER
+  source            String    @default("AUTO")
+  /// Number of the batch currently out (0 = none yet).
+  batch             Int       @default(0)
+  maxBatches        Int       @map("max_batches")
+  pickupLat         Float     @map("pickup_lat")
+  pickupLng         Float     @map("pickup_lng")
+  dropoffLat        Float?    @map("dropoff_lat")
+  dropoffLng        Float?    @map("dropoff_lng")
+  pickupCity        String?   @map("pickup_city")
+  vehicleCategory   String?   @map("vehicle_category")
+  weightKg          Float?    @map("weight_kg")
+  volumeM3          Float?    @map("volume_m3")
+  /// Driver earning shown on the offer (integer santim).
+  priceSantim       Int?      @map("price_santim")
+  preferredDriverId String?   @map("preferred_driver_id") @db.Uuid
+  preferredDate     DateTime? @map("preferred_date")
+  /// Small order snapshot shown on offers (pickup/dropoff/cargo). Snapshot at the moment of use (design 7.3).
+  orderSnapshot     Json?     @map("order_snapshot")
+  assignedDriverId  String?   @map("assigned_driver_id") @db.Uuid
+  assignedOfferId   String?   @map("assigned_offer_id") @db.Uuid
+  failureReason     String?   @map("failure_reason")
+  startedAt         DateTime  @default(now()) @map("started_at")
+  finishedAt        DateTime? @map("finished_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  offers   Offer[]
+  attempts OfferAttempt[]
+
+  @@index([orderId])
+  @@index([status])
+  @@map("match_runs")
+}
+
+/// One offer per driver per run. PENDING | ACCEPTED | REJECTED | EXPIRED | CANCELLED.
+/// One ACCEPTED offer per order (partial unique index in the migration).
+model Offer {
+  id                     String    @id @default(uuid()) @db.Uuid
+  orderId                String    @map("order_id") @db.Uuid
+  runId                  String    @map("run_id") @db.Uuid
+  driverId               String    @map("driver_id") @db.Uuid
+  vehicleId              String?   @map("vehicle_id") @db.Uuid
+  batch                  Int
+  status                 String    @default("PENDING")
+  score                  Float
+  distanceToPickupMeters Int       @map("distance_to_pickup_meters")
+  etaSeconds             Int       @map("eta_seconds")
+  priceSantim            Int?      @map("price_santim")
+  currency               String    @default("ETB")
+  expiresAt              DateTime  @map("expires_at")
+  respondedAt            DateTime? @map("responded_at")
+  rejectReason           String?   @map("reject_reason")
+  cancelReason           String?   @map("cancel_reason")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  run MatchRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@unique([runId, driverId])
+  @@index([orderId])
+  @@index([driverId, status])
+  @@index([status, expiresAt])
+  @@map("offers")
+}
+
+/// Why each driver was chosen or skipped (design 5.8 GET /internal/matching/runs/:orderId).
+/// Replaces the old MatchLog table.
+model OfferAttempt {
+  id         String   @id @default(uuid()) @db.Uuid
+  runId      String   @map("run_id") @db.Uuid
+  orderId    String   @map("order_id") @db.Uuid
+  batch      Int
+  driverId   String   @map("driver_id") @db.Uuid
+  radiusKm   Float    @map("radius_km")
+  distanceKm Float?   @map("distance_km")
+  score      Float?
+  factors    Json?
+  /// OFFERED | NOT_SELECTED | SKIPPED_OFFLINE | SKIPPED_NOT_ELIGIBLE | SKIPPED_LOCKED |
+  /// SKIPPED_ALREADY_OFFERED | SKIPPED_RATE_LIMITED
+  outcome    String
+  reason     String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  run MatchRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId])
+  @@index([orderId])
+  @@index([driverId])
+  @@map("offer_attempts")
+}
+
+/// Local cache of driver stats used for scoring (rating from review events, trips from trip events).
+model DriverScore {
+  driverId            String    @id @map("driver_id") @db.Uuid
+  ratingAvg           Float     @default(0) @map("rating_avg")
+  ratingCount         Int       @default(0) @map("rating_count")
+  completedTrips      Int       @default(0) @map("completed_trips")
+  cancelledTrips      Int       @default(0) @map("cancelled_trips")
+  offersReceived      Int       @default(0) @map("offers_received")
+  offersAccepted      Int       @default(0) @map("offers_accepted")
+  offersRejected      Int       @default(0) @map("offers_rejected")
+  offersExpired       Int       @default(0) @map("offers_expired")
+  lastTripEndedAt     DateTime? @map("last_trip_ended_at")
+  cancelledRecently   Boolean   @default(false) @map("cancelled_recently")
+  cancelledRecentlyAt DateTime? @map("cancelled_recently_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@map("driver_scores")
+}
+
+/// Surge rules per city (design 5.8 GET/POST /admin/matching/surge).
+/// Old rule kept as the default: more than 20 open orders and fewer than 5 online drivers.
+model SurgeRule {
+  id               String    @id @default(uuid()) @db.Uuid
+  city             String    @default("addis-ababa")
+  name             String
+  minOpenOrders    Int       @map("min_open_orders")
+  maxOnlineDrivers Int       @map("max_online_drivers")
+  /// 10000 = 1.0x. Informational for apps/pricing; matching widens nothing by itself.
+  multiplierBps    Int       @default(10000) @map("multiplier_bps")
+  active           Boolean   @default(true)
+  startsAt         DateTime? @map("starts_at")
+  endsAt           DateTime? @map("ends_at")
+  createdBy        String?   @map("created_by") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@index([city, active])
+  @@map("surge_rules")
+}
+
+/// Versioned matching configuration: every change inserts a new version with who changed it
+/// and why (audited, design 5.8). The highest version is active.
+model MatchConfig {
+  id        String   @id @default(uuid()) @db.Uuid
+  version   Int      @unique
+  config    Json
+  updatedBy String?  @map("updated_by") @db.Uuid
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("match_config")
+}
+
+model OutboxEvent {
+  id          String    @id @db.Uuid
+  topic       String
+  eventType   String    @map("event_type")
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  sentAt      DateTime? @map("sent_at")
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
+
+model ProcessedEvent {
+  eventId     String   @map("event_id") @db.Uuid
+  consumer    String
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer])
+  @@map("processed_events")
+}
+
+model IdempotencyKey {
+  key          String
+  scope        String
+  requestHash  String   @map("request_hash")
+  statusCode   Int      @map("status_code")
+  responseBody Json     @map("response_body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@id([key, scope])
+  @@map("idempotency_keys")
+}

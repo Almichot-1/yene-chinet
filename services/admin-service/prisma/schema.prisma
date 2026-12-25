@@ -1,0 +1,237 @@
+// Admin and Trust Service — admin_db (design Sections 5.12 and 7.1)
+// Owns: admin_profiles, audit_logs, disputes, dispute_evidence, dispute_messages,
+//       dispute_resolutions, dispute_reasons, dashboard_snapshots, export_jobs,
+//       system_settings, feature_flags (+ outbox_events, processed_events, idempotency_keys)
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// One row per admin user who has acted in the back office (Identity owns the account).
+model AdminProfile {
+  userId       String   @id @map("user_id") @db.Uuid
+  role         String
+  displayName  String?  @map("display_name")
+  lastActiveAt DateTime @default(now()) @map("last_active_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("admin_profiles")
+}
+
+/// Append-only audit trail (design 5.12 audit rule). A database trigger
+/// (migration 20261224000001_audit_append_only) rejects UPDATE, DELETE and TRUNCATE.
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  /// ADMIN_ACTION (written by this service) or EVENT (compact copy of a domain event)
+  source     String   @default("ADMIN_ACTION")
+  actorId    String?  @map("actor_id") @db.Uuid
+  actorRole  String?  @map("actor_role")
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  before     Json?
+  after      Json?
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  requestId  String?  @map("request_id")
+  reason     String?
+  /// Sensitive rows are visible to SUPER_ADMIN only.
+  sensitive  Boolean  @default(false)
+  eventId    String?  @unique @map("event_id") @db.Uuid
+  topic      String?
+  eventType  String?  @map("event_type")
+  occurredAt DateTime? @map("occurred_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([actorId])
+  @@index([action])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@index([sensitive, createdAt])
+  @@map("audit_logs")
+}
+
+model DisputeReason {
+  code      String  @id
+  label     String
+  isActive  Boolean @default(true) @map("is_active")
+  sortOrder Int     @default(0) @map("sort_order")
+
+  @@map("dispute_reasons")
+}
+
+model Dispute {
+  id                String    @id @default(uuid()) @db.Uuid
+  orderId           String    @map("order_id") @db.Uuid
+  tripId            String?   @map("trip_id") @db.Uuid
+  customerId        String?   @map("customer_id") @db.Uuid
+  driverId          String?   @map("driver_id") @db.Uuid
+  openedById        String    @map("opened_by_id") @db.Uuid
+  /// CUSTOMER | DRIVER
+  openedByRole      String    @map("opened_by_role")
+  reasonCode        String    @map("reason_code")
+  description       String?
+  /// OPEN | ASSIGNED | ESCALATED | RESOLVED | CLOSED
+  status            String    @default("OPEN")
+  orderStatusAtOpen String    @map("order_status_at_open")
+  orderTotalSantim  Int?      @map("order_total_santim")
+  driverEarningSantim Int?    @map("driver_earning_santim")
+  currency          String    @default("ETB")
+  assignedToId      String?   @map("assigned_to_id") @db.Uuid
+  assignedAt        DateTime? @map("assigned_at")
+  escalatedAt       DateTime? @map("escalated_at")
+  escalatedById     String?   @map("escalated_by_id") @db.Uuid
+  resolvedAt        DateTime? @map("resolved_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  evidence   DisputeEvidence[]
+  messages   DisputeMessage[]
+  resolution DisputeResolution?
+
+  @@index([orderId])
+  @@index([openedById])
+  @@index([status, createdAt])
+  @@map("disputes")
+}
+
+model DisputeEvidence {
+  id           String   @id @default(uuid()) @db.Uuid
+  disputeId    String   @map("dispute_id") @db.Uuid
+  fileKey      String   @map("file_key")
+  contentType  String?  @map("content_type")
+  sizeBytes    Int?     @map("size_bytes")
+  uploadedById String   @map("uploaded_by_id") @db.Uuid
+  note         String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  dispute      Dispute  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+
+  @@unique([disputeId, fileKey])
+  @@map("dispute_evidence")
+}
+
+model DisputeMessage {
+  id           String   @id @default(uuid()) @db.Uuid
+  disputeId    String   @map("dispute_id") @db.Uuid
+  authorId     String   @map("author_id") @db.Uuid
+  authorRole   String   @map("author_role")
+  body         String
+  evidenceKeys String[] @default([]) @map("evidence_keys")
+  createdAt    DateTime @default(now()) @map("created_at")
+  dispute      Dispute  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+
+  @@index([disputeId, createdAt])
+  @@map("dispute_messages")
+}
+
+model DisputeResolution {
+  id                     String   @id @default(uuid()) @db.Uuid
+  disputeId              String   @unique @map("dispute_id") @db.Uuid
+  /// REFUND_CUSTOMER | PAY_DRIVER | PARTIAL | CLOSE
+  decision               String
+  refundSantim           Int      @default(0) @map("refund_santim")
+  driverAdjustmentSantim Int      @default(0) @map("driver_adjustment_santim")
+  currency               String   @default("ETB")
+  notes                  String?
+  resolvedById           String   @map("resolved_by_id") @db.Uuid
+  createdAt              DateTime @default(now()) @map("created_at")
+  dispute                Dispute  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+
+  @@map("dispute_resolutions")
+}
+
+/// Short-lived dashboard snapshots (design 5.12: avoid heavy live queries).
+model DashboardSnapshot {
+  id         String   @id @default(uuid()) @db.Uuid
+  key        String
+  data       Json
+  computedAt DateTime @default(now()) @map("computed_at")
+
+  @@index([key, computedAt])
+  @@map("dashboard_snapshots")
+}
+
+model ExportJob {
+  id            String    @id @default(uuid()) @db.Uuid
+  entity        String
+  /// CSV | XLSX
+  format        String
+  /// PENDING | RUNNING | DONE | FAILED
+  status        String    @default("PENDING")
+  requestedById String    @map("requested_by_id") @db.Uuid
+  filters       Json?
+  fileKey       String?   @map("file_key")
+  rowCount      Int?      @map("row_count")
+  error         String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  completedAt   DateTime? @map("completed_at")
+
+  @@index([requestedById, createdAt])
+  @@map("export_jobs")
+}
+
+model SystemSetting {
+  key         String   @id
+  value       Json
+  description String?
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model FeatureFlag {
+  key         String   @id
+  enabled     Boolean  @default(false)
+  description String?
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("feature_flags")
+}
+
+model OutboxEvent {
+  id          String    @id @db.Uuid
+  topic       String
+  eventType   String    @map("event_type")
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  sentAt      DateTime? @map("sent_at")
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
+
+model ProcessedEvent {
+  eventId     String   @map("event_id") @db.Uuid
+  consumer    String
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer])
+  @@map("processed_events")
+}
+
+model IdempotencyKey {
+  key          String
+  scope        String
+  requestHash  String   @map("request_hash")
+  statusCode   Int      @map("status_code")
+  responseBody Json     @map("response_body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@id([key, scope])
+  @@map("idempotency_keys")
+}

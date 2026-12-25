@@ -1,0 +1,108 @@
+// Customer Service — customer_db (design Sections 5.4 and 7.1)
+// Owns: customers, addresses, contacts, preferences (+ outbox_events, processed_events)
+
+generator client {
+  provider      = "prisma-client-js"
+  output        = "../generated/prisma"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// One row per Identity account with role CUSTOMER (old `customer` and `company` users).
+model Customer {
+  id                String      @id @default(uuid()) @db.Uuid
+  /// Identity account id
+  userId            String      @unique @map("user_id") @db.Uuid
+  fullName          String      @map("full_name")
+  email             String?
+  /// Old `company` role: company customers keep their company name and TIN here.
+  companyName       String?     @map("company_name")
+  tinNumber         String?     @map("tin_number")
+  preferredLanguage String      @default("en") @map("preferred_language")
+  /// storage-kit object key in bucket yc-profile
+  photoKey          String?     @map("photo_key")
+  defaultAddressId  String?     @unique @map("default_address_id") @db.Uuid
+  createdAt         DateTime    @default(now()) @map("created_at")
+  updatedAt         DateTime    @updatedAt @map("updated_at")
+  addresses         Address[]   @relation("CustomerAddresses")
+  defaultAddress    Address?    @relation("DefaultAddress", fields: [defaultAddressId], references: [id], onDelete: SetNull)
+  contacts          Contact[]
+  preference        Preference?
+
+  @@map("customers")
+}
+
+model Address {
+  id           String    @id @default(uuid()) @db.Uuid
+  customerId   String    @map("customer_id") @db.Uuid
+  label        String?
+  addressLine1 String    @map("address_line1")
+  addressLine2 String?   @map("address_line2")
+  city         String?
+  region       String?
+  country      String    @default("Ethiopia")
+  postalCode   String?   @map("postal_code")
+  latitude     Float
+  longitude    Float
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  customer     Customer  @relation("CustomerAddresses", fields: [customerId], references: [id], onDelete: Cascade)
+  defaultOf    Customer? @relation("DefaultAddress")
+
+  @@index([customerId])
+  @@map("addresses")
+}
+
+model Contact {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @map("customer_id") @db.Uuid
+  name       String
+  phone      String
+  relation   String?
+  createdAt  DateTime @default(now()) @map("created_at")
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("contacts")
+}
+
+model Preference {
+  customerId           String   @id @map("customer_id") @db.Uuid
+  notificationsEnabled Boolean  @default(true) @map("notifications_enabled")
+  /// Old PreferredDriver rows: driver account ids this customer prefers.
+  preferredDriverIds   String[] @default([]) @map("preferred_driver_ids") @db.Uuid
+  updatedAt            DateTime @updatedAt @map("updated_at")
+  customer             Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@map("preferences")
+}
+
+model OutboxEvent {
+  id          String    @id @db.Uuid
+  topic       String
+  eventType   String    @map("event_type")
+  aggregateId String    @map("aggregate_id")
+  payload     Json
+  status      String    @default("PENDING")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  sentAt      DateTime? @map("sent_at")
+
+  @@index([status, createdAt])
+  @@map("outbox_events")
+}
+
+model ProcessedEvent {
+  eventId     String   @map("event_id") @db.Uuid
+  consumer    String
+  eventType   String   @map("event_type")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@id([eventId, consumer])
+  @@map("processed_events")
+}

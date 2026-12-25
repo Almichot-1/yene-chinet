@@ -1,0 +1,57 @@
+{
+  "name": "@yc/realtime-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Realtime Gateway — Socket.IO rooms for tracking, offers and alerts (design 5.2, 8.3)",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "dev": "ts-node src/main.ts",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@nestjs/common": "11.2.15",
+    "@nestjs/core": "11.2.15",
+    "@nestjs/platform-express": "11.2.15",
+    "@socket.io/redis-adapter": "8.3.0",
+    "@yc/auth-kit": "workspace:*",
+    "@yc/config": "workspace:*",
+    "@yc/contracts": "workspace:*",
+    "@yc/events": "workspace:*",
+    "@yc/kafka-kit": "workspace:*",
+    "@yc/observability": "workspace:*",
+    "axios": "1.23.0",
+    "bullmq": "5.81.6",
+    "ioredis": "5.11.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "socket.io": "4.8.3",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "11.2.15",
+    "@types/jest": "29.5.14",
+    "@types/node": "20.19.43",
+    "@types/supertest": "6.0.3",
+    "jest": "29.7.0",
+    "socket.io-client": "4.8.3",
+    "supertest": "7.3.2",
+    "ts-jest": "29.4.15",
+    "ts-node": "10.9.2",
+    "typescript": "5.9.3"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "testEnvironment": "node",
+    "roots": [
+      "<rootDir>/test"
+    ],
+    "testMatch": [
+      "**/*.spec.ts"
+    ],
+    "setupFiles": [
+      "<rootDir>/test/unit/setup-env.ts"
+    ]
+  }
+}
