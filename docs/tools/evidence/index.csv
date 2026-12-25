@@ -1,0 +1,31 @@
+tool,item,file,url,date_taken
+jira,Project summary,evidence/jira/01-jira-project-summary.png,https://ahmedsworkspace-43308146.atlassian.net/jira/software/projects/YC/summary,2026-12-25 17:51
+jira,Backlog with sprints and epic tags,evidence/jira/02-jira-backlog-epics.png,https://ahmedsworkspace-43308146.atlassian.net/jira/software/projects/YC/boards/2/backlog,2026-12-25 17:51
+jira,"Backlog: Sprint 1 (done work), Sprint 2 documentation, Sprint 3 presentation",evidence/jira/02b-jira-backlog-sprints.png,https://ahmedsworkspace-43308146.atlassian.net/jira/software/projects/YC/boards/2/backlog,2026-12-25 17:51
+jira,Epic YC-5 with child stories,evidence/jira/03-jira-epic.png,https://ahmedsworkspace-43308146.atlassian.net/browse/YC-5,2026-12-25 17:51
+jira,Story YC-21 with assignee (Dagim Abraham),evidence/jira/04-jira-story-assignee.png,https://ahmedsworkspace-43308146.atlassian.net/browse/YC-21,2026-12-25 14:54
+jira,Active Sprint 1 board,evidence/jira/05-jira-active-sprint-board.png,https://ahmedsworkspace-43308146.atlassian.net/jira/software/projects/YC/boards/2,2026-12-25 17:51
+jira,Timeline with 14 epics,evidence/jira/06-jira-timeline-epics.png,https://ahmedsworkspace-43308146.atlassian.net/jira/software/projects/YC/boards/2/timeline,2026-12-25 17:51
+jira,Sprint 1 burndown chart,evidence/jira/07-jira-burndown-sprint1.png,https://ahmedsworkspace-43308146.atlassian.net/jira/software/projects/YC/boards/2/reports/burndown,2026-12-25 17:51
+github,Repository home,evidence/github/01-github-repo-home.png,https://github.com/Almichot-1/yene-chinet,2026-12-25 17:52
+github,Issues list,evidence/github/02-github-issues-list.png,https://github.com/Almichot-1/yene-chinet/issues?q=is%3Aissue,2026-12-25 17:52
+github,Issue #31 (story),evidence/github/03-github-issue-story.png,https://github.com/Almichot-1/yene-chinet/issues/31,2026-12-25 12:39
+github,Branches,evidence/github/04-github-branches-protected.png,https://github.com/Almichot-1/yene-chinet/branches,2026-12-25 12:39
+github,"Merged pull requests (22: 18 features, templates, 2 fixes, release)",evidence/github/05-github-pull-requests.png,https://github.com/Almichot-1/yene-chinet/pulls?q=is%3Apr+is%3Amerged,2026-12-25 17:52
+github,PR #55 with review required by branch protection,evidence/github/06-github-pr-detail.png,https://github.com/Almichot-1/yene-chinet/pull/55,2026-12-25 12:39
+github,Labels,evidence/github/07-github-labels.png,https://github.com/Almichot-1/yene-chinet/labels,2026-12-25 12:41
+github,Actions: workflow runs,evidence/github/08-github-actions-ci.png,https://github.com/Almichot-1/yene-chinet/actions,2026-12-25 17:59
+github,Release v1.0.0,evidence/github/09-github-release-v1.0.0.png,https://github.com/Almichot-1/yene-chinet/releases/tag/v1.0.0,2026-12-25 17:52
+figma,Cover board (file thumbnail),evidence/figma/00-figma-cover.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 13:29
+figma,Design System page,evidence/figma/01-figma-page-design-system.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 13:29
+figma,Design System: colors and text styles,evidence/figma/01a-figma-design-system-styles.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 13:29
+figma,Design System: components,evidence/figma/01b-figma-design-system-components.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 13:29
+figma,customer-app page,evidence/figma/02-figma-page-customer-app.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 12:31
+figma,driver-app page,evidence/figma/03-figma-page-driver-app.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 12:31
+figma,agent-app page,evidence/figma/04-figma-page-agent-app.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 12:31
+figma,admin-web page,evidence/figma/05-figma-page-admin-web.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 12:31
+figma,fleet-web page,evidence/figma/06-figma-page-fleet-web.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 12:31
+figma,Share: anyone with the link can view,evidence/figma/07-figma-share-anyone-can-view.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 12:25
+figma,Prototype links and flows (customer-app),evidence/figma/08-figma-prototype-links-customer.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 12:31
+figma,Prototype links and flows (admin-web),evidence/figma/09-figma-prototype-links-admin.png,https://www.figma.com/design/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design,2026-12-25 12:31
+figma,Prototype view: Place order flow start,evidence/figma/10-figma-prototype-place-order.png,https://www.figma.com/proto/AROMh3uX8NQgtP4V2mKcPY/Yene-Chinet-%E2%80%94-UI-Design?page-id=2%3A3121&node-id=2-3170&starting-point-node-id=2%3A3170&scaling=scale-down,2026-12-25 12:34

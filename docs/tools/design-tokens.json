@@ -1,0 +1,34 @@
+{
+  "source": "Taken from the old apps: customer-app/driver-app lib/core/theme/brand_colors.dart and app_theme.dart, fleet-web src/index.css, admin-web tailwind/shadcn variables.",
+  "color": {
+    "brand/dark-blue":   { "value": "#1F3A5F", "use": "primary, app bars, headings" },
+    "brand/bright-red":  { "value": "#E31E24", "use": "secondary, logo, destructive" },
+    "brand/orange":      { "value": "#FF8C00", "use": "tertiary, highlights, offers (fleet-web accent #F59E0B)" },
+    "brand/green":       { "value": "#16A34A", "use": "success, online, delivered" },
+    "brand/teal":        { "value": "#1A3E3F", "use": "primary dark" },
+    "brand/primary-light": { "value": "#5D7897", "use": "primary light" },
+    "neutral/ink":       { "value": "#0F172A", "use": "strong text" },
+    "neutral/slate-700": { "value": "#334155", "use": "body text" },
+    "neutral/slate-500": { "value": "#64748B", "use": "muted text" },
+    "neutral/slate-400": { "value": "#94A3B8", "use": "placeholder" },
+    "neutral/line":      { "value": "#E2E8F0", "use": "borders" },
+    "neutral/surface":   { "value": "#F1F5F9", "use": "cards on grey" },
+    "neutral/background":{ "value": "#F4F7FB", "use": "app background" },
+    "neutral/white":     { "value": "#FFFFFF", "use": "cards" }
+  },
+  "font": {
+    "family": "Inter",
+    "styles": {
+      "Heading/H1": { "size": 28, "weight": "Bold", "lineHeight": 34 },
+      "Heading/H2": { "size": 22, "weight": "Semi Bold", "lineHeight": 28 },
+      "Heading/H3": { "size": 18, "weight": "Semi Bold", "lineHeight": 24 },
+      "Body/Regular": { "size": 14, "weight": "Regular", "lineHeight": 20 },
+      "Body/Strong": { "size": 14, "weight": "Semi Bold", "lineHeight": 20 },
+      "Caption": { "size": 12, "weight": "Regular", "lineHeight": 16 },
+      "Button": { "size": 15, "weight": "Semi Bold", "lineHeight": 20 }
+    }
+  },
+  "radius": { "sm": 8, "md": 12, "lg": 16, "xl": 28 },
+  "spacing": [4, 8, 12, 16, 24, 32],
+  "frame": { "mobile": [390, 844], "web": [1440, 900] }
+}

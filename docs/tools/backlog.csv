@@ -14,36 +14,36 @@ E12,Epic,Client apps,"customer-app, driver-app, agent-app (Flutter); admin-web, 
 E13,Epic,"Infra, CI and quality","Docker Compose, Kubernetes manifests, GitHub Actions CI, e2e order flow, contract tests.",,,student-1,epic,,
 E14,Epic,Course tools and delivery,"Jira, GitHub, Figma, documentation (8-12 pages), presentation and live demo.",,,student-1,epic,,
 S01,Story,"Monorepo scaffold, compose stack and CI workflows","Push the scaffold: pnpm workspaces, docker-compose.yml, infra/, docs/, .github/workflows.",E13,Sprint 1,student-1,infra student-1,3,Done
-S02,Story,"Set up Jira project, sprints and backlog","Scrum project YC, epics, stories, 5 sprints, board columns To Do / In Progress / In Review / Done.",E14,Sprint 1,student-1,tools student-1,2,In Progress
+S02,Story,"Set up Jira project, sprints and backlog","Scrum project YC, epics, stories, 5 sprints, board columns To Do / In Progress / In Review / Done.",E14,Sprint 1,student-1,tools student-1,2,Done
 S03,Story,"Set up GitHub repo, labels, issues, project board, branch protection","Labels, issue and PR templates, issues from the backlog, Projects board, protect main.",E14,Sprint 1,student-1,tools student-1,2,In Progress
-S04,Story,Figma UI design file with design system and prototype flows,"Pages per app, design tokens, shared components, frames per screen, prototype flows.",E14,Sprint 1,student-2,tools student-2,5,In Progress
-S05,Story,"Shared packages: config, observability, events, contracts","Event catalog and envelope, AsyncAPI 3.0 contract and validator, error format, idempotency (reserve-then-run), money helpers.",E01,Sprint 1,student-5,packages student-5,5,To Do
-S06,Story,"Shared packages: auth-kit, kafka-kit, storage-kit","JWT guard, roles, service tokens; outbox, idempotent consumer, DLQ; pre-signed uploads to MinIO.",E01,Sprint 1,student-5,packages student-5,5,To Do
-S07,Story,"Order schema, pricing engine and catalog versions","Branch feature/order-service pushed. Prisma schema, pricing parity with the old monolith, admin catalog.",E05,Sprint 1,student-3,order student-3,5,In Review
-S08,Story,"Order state machine, saga, timers and contract PDF","14 states, SYSTEM actor rules, scheduled fallback re-match, contract PDF, consumer contract tests.",E05,Sprint 1,student-3,order student-3,8,In Review
-S09,Story,"Payment schema, Chapa adapter, checkout and webhook","Branch feature/payment-service pushed. CHAPA_MODE=mock locally, idempotent checkout, refunds.",E08,Sprint 1,student-4,payment student-4,5,In Review
-S10,Story,"Double-entry ledger, wallets, withdrawals, settlement","Ledger triggers, settlement on trip.delivered, dispute holds, admin finance.",E08,Sprint 1,student-4,payment student-4,8,In Review
-S11,Story,"Identity: register, OTP, login lockout, refresh rotation","RS256 access JWT (15 min), opaque refresh tokens with family revocation, Google login, cleanup job.",E03,Sprint 1,student-1,identity student-1,5,To Do
-S12,Story,"Customer service: profile, addresses, photo","Profile and addresses API, photo via storage-kit, consumer of identity events.",E04,Sprint 1,student-2,supply student-2,3,To Do
-S13,Story,"API gateway: route table, JWT, rate limits, proxy","Route table for 10 services, auth rate limit 20/min, security headers, request id.",E02,Sprint 2,student-1,gateway student-1,5,To Do
-S14,Story,"Supply: driver profile, vehicles, documents, presence","Driver and vehicle data, signed image URLs, online presence.",E04,Sprint 2,student-2,supply student-2,5,To Do
-S15,Story,"Supply: KYC case state machine, agent tasks, commissions","KYC review states, info requests, agent field visits and commissions; internal eligible/lock API.",E04,Sprint 2,student-2,supply student-2,5,To Do
-S16,Story,"Matching: scoring, search, offers, first accept wins","Branch feature/matching-service pushed. Redis GEO search, offer expiry, admin config.",E06,Sprint 2,student-3,matching student-3,8,In Review
-S17,Story,"Trip lifecycle, proofs and confirmations","ASSIGNED to DELIVERED, pickup/drop-off proofs, two-sided confirmation.",E07,Sprint 2,student-5,trip student-5,5,To Do
-S18,Story,"Live tracking, route, ETA and reviews","OSRM route with haversine fallback, ETA, rating rules.",E07,Sprint 2,student-5,trip student-5,5,To Do
-S19,Story,"Notification: templates, channels, inbox, consumers","Templates (incl. scheduled_reminder, kyc_info_requested, insurance_expiring), e-mail to Mailpit, SMS log, FCM push.",E09,Sprint 2,student-5,notification student-5,5,To Do
-S20,Story,"Admin: audit log, disputes, dashboard","Branch feature/admin-service pushed. Append-only audit trigger, dispute workflow.",E10,Sprint 2,student-4,admin student-4,5,In Review
-S21,Story,Admin: Excel/CSV exports and settings,"Filtered XLSX/CSV exports, async export jobs to MinIO with signed links.",E10,Sprint 2,student-4,admin student-4,3,In Review
-S22,Story,"Fleet: organisations, members, trucks, assignments, KPIs","Fleet org API, truck assignment, KPI endpoints, consumers.",E11,Sprint 3,student-1,fleet student-1,5,To Do
-S23,Story,Realtime gateway: Socket.IO rooms and Kafka bridge,"Redis adapter, room per order/trip, internal emit API.",E02,Sprint 3,student-5,gateway student-5,5,To Do
-S24,Story,"admin-web: API remap, KYC queue, finance, disputes",Branch feature/admin-web pushed. Vitest and Playwright tests.,E12,Sprint 3,student-4,apps student-4,5,In Review
-S25,Story,End-to-end order flow test on Docker,"infra/e2e/order_flow.py: order to payout, ledger balanced, replay returns same order.",E13,Sprint 3,student-1,infra student-1,3,To Do
-S26,Story,Contract tests between services,Consumer contract tests for order and payment; producer validation in every outbox.,E13,Sprint 3,student-3,infra student-3,3,To Do
-S27,Story,"customer-app: auth, order, payment, tracking screens","Flutter app on the gateway API: place order, Chapa payment, live tracking, rating.",E12,Sprint 4,student-2,apps student-2,8,To Do
-S28,Story,"driver-app: KYC, job offers, trip, proofs, earnings","Offer accept, pickup/drop-off proof upload, withdrawals.",E12,Sprint 4,student-2,apps student-2,8,To Do
-S29,Story,"agent-app: tasks, vehicle form, commissions",Field tasks and driver onboarding for agents.,E12,Sprint 4,student-2,apps student-2,5,To Do
-S30,Story,fleet-web: dashboards on real data,"Fleet overview, trucks, drivers, shipments, analytics pages.",E12,Sprint 4,student-1,apps student-1,5,To Do
-S31,Story,Kubernetes manifests and image scan in CI,"infra/k8s, images.yml, Trivy scan.",E13,Sprint 4,student-5,infra student-5,3,To Do
-S32,Story,Project documentation (8-12 pages),Written by the group in its own words from the design and component docs.,E14,Sprint 5,student-3,tools student-3,5,To Do
-S33,Story,Presentation and live demo (15 minutes),Demo script from TESTING_GUIDE.md section 3.,E14,Sprint 5,student-4,tools student-4,3,To Do
-S34,Story,Release v1.0.0: dev to main,"Full check on dev, release PR, tag v1.0.0.",E14,Sprint 5,student-1,tools student-1,2,To Do
+S04,Story,Figma UI design file with design system and prototype flows,"Pages per app, design tokens, shared components, frames per screen, prototype flows.",E14,Sprint 1,student-2,tools student-2,5,Done
+S05,Story,"Shared packages: config, observability, events, contracts","Event catalog and envelope, AsyncAPI 3.0 contract and validator, error format, idempotency (reserve-then-run), money helpers.",E01,Sprint 1,student-5,packages student-5,5,Done
+S06,Story,"Shared packages: auth-kit, kafka-kit, storage-kit","JWT guard, roles, service tokens; outbox, idempotent consumer, DLQ; pre-signed uploads to MinIO.",E01,Sprint 1,student-5,packages student-5,5,Done
+S07,Story,"Order schema, pricing engine and catalog versions","Branch feature/order-service pushed. Prisma schema, pricing parity with the old monolith, admin catalog.",E05,Sprint 1,student-3,order student-3,5,Done
+S08,Story,"Order state machine, saga, timers and contract PDF","14 states, SYSTEM actor rules, scheduled fallback re-match, contract PDF, consumer contract tests.",E05,Sprint 1,student-3,order student-3,8,Done
+S09,Story,"Payment schema, Chapa adapter, checkout and webhook","Branch feature/payment-service pushed. CHAPA_MODE=mock locally, idempotent checkout, refunds.",E08,Sprint 1,student-4,payment student-4,5,Done
+S10,Story,"Double-entry ledger, wallets, withdrawals, settlement","Ledger triggers, settlement on trip.delivered, dispute holds, admin finance.",E08,Sprint 1,student-4,payment student-4,8,Done
+S11,Story,"Identity: register, OTP, login lockout, refresh rotation","RS256 access JWT (15 min), opaque refresh tokens with family revocation, Google login, cleanup job.",E03,Sprint 1,student-1,identity student-1,5,Done
+S12,Story,"Customer service: profile, addresses, photo","Profile and addresses API, photo via storage-kit, consumer of identity events.",E04,Sprint 1,student-2,supply student-2,3,Done
+S13,Story,"API gateway: route table, JWT, rate limits, proxy","Route table for 10 services, auth rate limit 20/min, security headers, request id.",E02,Sprint 1,student-1,gateway student-1,5,Done
+S14,Story,"Supply: driver profile, vehicles, documents, presence","Driver and vehicle data, signed image URLs, online presence.",E04,Sprint 1,student-2,supply student-2,5,Done
+S15,Story,"Supply: KYC case state machine, agent tasks, commissions","KYC review states, info requests, agent field visits and commissions; internal eligible/lock API.",E04,Sprint 1,student-2,supply student-2,5,Done
+S16,Story,"Matching: scoring, search, offers, first accept wins","Branch feature/matching-service pushed. Redis GEO search, offer expiry, admin config.",E06,Sprint 1,student-3,matching student-3,8,Done
+S17,Story,"Trip lifecycle, proofs and confirmations","ASSIGNED to DELIVERED, pickup/drop-off proofs, two-sided confirmation.",E07,Sprint 1,student-5,trip student-5,5,Done
+S18,Story,"Live tracking, route, ETA and reviews","OSRM route with haversine fallback, ETA, rating rules.",E07,Sprint 1,student-5,trip student-5,5,Done
+S19,Story,"Notification: templates, channels, inbox, consumers","Templates (incl. scheduled_reminder, kyc_info_requested, insurance_expiring), e-mail to Mailpit, SMS log, FCM push.",E09,Sprint 1,student-5,notification student-5,5,Done
+S20,Story,"Admin: audit log, disputes, dashboard","Branch feature/admin-service pushed. Append-only audit trigger, dispute workflow.",E10,Sprint 1,student-4,admin student-4,5,Done
+S21,Story,Admin: Excel/CSV exports and settings,"Filtered XLSX/CSV exports, async export jobs to MinIO with signed links.",E10,Sprint 1,student-4,admin student-4,3,Done
+S22,Story,"Fleet: organisations, members, trucks, assignments, KPIs","Fleet org API, truck assignment, KPI endpoints, consumers.",E11,Sprint 1,student-1,fleet student-1,5,Done
+S23,Story,Realtime gateway: Socket.IO rooms and Kafka bridge,"Redis adapter, room per order/trip, internal emit API.",E02,Sprint 1,student-5,gateway student-5,5,Done
+S24,Story,"admin-web: API remap, KYC queue, finance, disputes",Branch feature/admin-web pushed. Vitest and Playwright tests.,E12,Sprint 1,student-4,apps student-4,5,Done
+S25,Story,End-to-end order flow test on Docker,"infra/e2e/order_flow.py: order to payout, ledger balanced, replay returns same order.",E13,Sprint 1,student-1,infra student-1,3,Done
+S26,Story,Contract tests between services,Consumer contract tests for order and payment; producer validation in every outbox.,E13,Sprint 1,student-3,infra student-3,3,Done
+S27,Story,"customer-app: auth, order, payment, tracking screens","Flutter app on the gateway API: place order, Chapa payment, live tracking, rating.",E12,Sprint 1,student-2,apps student-2,8,Done
+S28,Story,"driver-app: KYC, job offers, trip, proofs, earnings","Offer accept, pickup/drop-off proof upload, withdrawals.",E12,Sprint 1,student-2,apps student-2,8,Done
+S29,Story,"agent-app: tasks, vehicle form, commissions",Field tasks and driver onboarding for agents.,E12,Sprint 1,student-2,apps student-2,5,Done
+S30,Story,fleet-web: dashboards on real data,"Fleet overview, trucks, drivers, shipments, analytics pages.",E12,Sprint 1,student-1,apps student-1,5,Done
+S31,Story,Kubernetes manifests and image scan in CI,"infra/k8s, images.yml, Trivy scan.",E13,Sprint 1,student-5,infra student-5,3,Done
+S32,Story,Project documentation (8-12 pages),Written by the group in its own words from the design and component docs.,E14,Sprint 2,student-3,tools student-3,5,To Do
+S33,Story,Presentation and live demo (15 minutes),Demo script from TESTING_GUIDE.md section 3.,E14,Sprint 3,student-4,tools student-4,3,To Do
+S34,Story,Release v1.0.0: dev to main,"Full check on dev, release PR, tag v1.0.0.",E14,Sprint 1,student-1,tools student-1,2,Done
