@@ -1,0 +1,16 @@
+{
+  "name": "yene-chinet",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Yene-Chinet freight platform — microservices monorepo (pnpm workspaces)",
+  "packageManager": "pnpm@12.6.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build:packages": "pnpm -r --filter \"./packages/**\" run build",
+    "build": "pnpm -r --filter \"./packages/**\" --filter \"./services/**\" run build",
+    "prisma:generate": "pnpm -r --filter \"./services/**\" run prisma:generate",
+    "test": "pnpm -r --filter \"./packages/**\" --filter \"./services/**\" run test",
+    "dev:infra": "docker compose up -d postgres redis redpanda minio keygen",
+    "up": "docker compose up --build"
+  }
+}

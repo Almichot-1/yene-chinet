@@ -1,0 +1,38 @@
+# Copy to the repository root as .gitignore before the first commit:
+#   cp infra/gitignore.template .gitignore
+
+# dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+services/*/generated/
+
+# environment and secrets (only .env.example is committed)
+.env
+.env.*
+!.env.example
+.keys/
+*.pem
+**/google-services.json
+**/GoogleService-Info.plist
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+apps/*/ios/Pods/
+apps/*/android/.gradle/
+apps/*/android/local.properties
+
+# test output
+test-results/
+playwright-report/
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store
+*.log
