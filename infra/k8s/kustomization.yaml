@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - base/namespaces.yaml
+  - base/config.yaml
+  - base/ingress.yaml
+  - services/api-gateway.yaml
+  - services/realtime-gateway.yaml
+  - services/identity-service.yaml
+  - services/customer-service.yaml
+  - services/supply-service.yaml
+  - services/fleet-service.yaml
+  - services/order-service.yaml
+  - services/matching-service.yaml
+  - services/trip-service.yaml
+  - services/payment-service.yaml
+  - services/notification-service.yaml
+  - services/admin-service.yaml

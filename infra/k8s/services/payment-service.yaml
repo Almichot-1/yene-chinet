@@ -1,0 +1,91 @@
+# payment-service — design 10.2: 2+ replicas, probes, requests/limits, rolling update with maxUnavailable 0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-service
+  namespace: app
+  labels: { app: payment-service, tier: business }
+spec:
+  replicas: 2
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: payment-service } }
+  template:
+    metadata:
+      labels: { app: payment-service, tier: business }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "3080", prometheus.io/path: /metrics }
+    spec:
+      securityContext: { runAsNonRoot: true }
+      containers:
+        - name: payment-service
+          image: ghcr.io/OWNER/yene-chinet/payment-service:latest
+          ports: [{ containerPort: 3080 }]
+          env:
+            - { name: SERVICE_NAME, value: payment-service }
+            - { name: PORT, value: "3080" }
+            - { name: NODE_ENV, value: production }
+            - { name: RUN_MIGRATIONS, value: "false" }
+          envFrom:
+            - configMapRef: { name: yc-common }
+            - secretRef: { name: yc-common-secrets }
+            - secretRef: { name: payment-service-db }
+          volumeMounts:
+            - { name: jwt-public, mountPath: /keys, readOnly: true }
+          readinessProbe: { httpGet: { path: /health/ready, port: 3080 }, initialDelaySeconds: 10, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /health/live, port: 3080 }, initialDelaySeconds: 20, periodSeconds: 20 }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 512Mi }
+      volumes:
+        - name: jwt-public
+          secret: { secretName: yc-jwt-public }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: payment-service, namespace: app }
+spec:
+  selector: { app: payment-service }
+  ports: [{ port: 3080, targetPort: 3080 }]
+---
+# Migrations run as a Job before the new version rolls out (design 10.2)
+apiVersion: batch/v1
+kind: Job
+metadata: { name: payment-service-migrate, namespace: app }
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: ghcr.io/OWNER/yene-chinet/payment-service:latest
+          command: ["npx", "prisma", "migrate", "deploy"]
+          envFrom: [{ secretRef: { name: payment-service-db } }]
+---
+# HPA on CPU 70% (design 10.2). Kafka-lag scaling needs KEDA or a custom metrics adapter.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: payment-service, namespace: app }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: payment-service }
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+# NetworkPolicy (design 10.2): only allowed peers may call this service
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: payment-service-ingress, namespace: app }
+spec:
+  podSelector: { matchLabels: { app: payment-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - podSelector: { matchLabels: { app: api-gateway } }
+        - podSelector: { matchLabels: { app: supply-service } }
+        - podSelector: { matchLabels: { app: fleet-service } }
+        - podSelector: { matchLabels: { app: order-service } }
+        - podSelector: { matchLabels: { app: admin-service } }
+      ports: [{ port: 3080 }]

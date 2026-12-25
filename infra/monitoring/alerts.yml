@@ -1,0 +1,41 @@
+# Alert rules (design 10.3): payment webhook failures, outbox backlog, DLQ messages,
+# high no-driver rate, service down.
+groups:
+  - name: yene-chinet
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.job }} is down" }
+      - alert: HighErrorRate
+        expr: sum by (service) (rate(http_request_duration_seconds_count{status=~"5.."}[5m])) / sum by (service) (rate(http_request_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.service }} 5xx rate above 5%" }
+      - alert: SlowRequests
+        expr: histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket[5m]))) > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.service }} p95 above 500 ms" }
+      - alert: PaymentWebhookFailures
+        expr: sum(rate(http_request_duration_seconds_count{service="payment-service",route=~".*webhooks.*",status=~"(4|5).."}[10m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "Chapa webhook requests are failing" }
+      # yc_outbox_pending comes from a postgres_exporter custom query per service DB:
+      #   SELECT count(*) AS yc_outbox_pending FROM outbox_events WHERE status = 'PENDING'
+      - alert: OutboxBacklog
+        expr: max by (service) (yc_outbox_pending) > 100
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.service }} outbox backlog above 100 events" }
+      - alert: DeadLetterMessages
+        expr: sum(increase(events_processed_total{result="dead-lettered"}[15m])) > 0
+        labels: { severity: warning }
+        annotations: { summary: "Events were sent to a dead-letter topic" }
+      - alert: HighNoDriverRate
+        expr: sum(increase(events_processed_total{eventType="matching.offer_exhausted"}[30m])) / clamp_min(sum(increase(events_processed_total{eventType="order.matching_requested"}[30m])), 1) > 0.3
+        for: 15m
+        labels: { severity: warning }
+        annotations: { summary: "More than 30% of orders find no driver" }

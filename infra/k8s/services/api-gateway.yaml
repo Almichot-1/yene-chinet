@@ -1,0 +1,72 @@
+# api-gateway — design 10.2: 2+ replicas, probes, requests/limits, rolling update with maxUnavailable 0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+  namespace: app
+  labels: { app: api-gateway, tier: edge }
+spec:
+  replicas: 2
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: api-gateway } }
+  template:
+    metadata:
+      labels: { app: api-gateway, tier: edge }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "3000", prometheus.io/path: /metrics }
+    spec:
+      securityContext: { runAsNonRoot: true }
+      containers:
+        - name: api-gateway
+          image: ghcr.io/OWNER/yene-chinet/api-gateway:latest
+          ports: [{ containerPort: 3000 }]
+          env:
+            - { name: SERVICE_NAME, value: api-gateway }
+            - { name: PORT, value: "3000" }
+            - { name: NODE_ENV, value: production }
+            - { name: RUN_MIGRATIONS, value: "false" }
+          envFrom:
+            - configMapRef: { name: yc-common }
+            - secretRef: { name: yc-common-secrets }
+          volumeMounts:
+            - { name: jwt-public, mountPath: /keys, readOnly: true }
+          readinessProbe: { httpGet: { path: /health/ready, port: 3000 }, initialDelaySeconds: 10, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /health/live, port: 3000 }, initialDelaySeconds: 20, periodSeconds: 20 }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 512Mi }
+      volumes:
+        - name: jwt-public
+          secret: { secretName: yc-jwt-public }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api-gateway, namespace: app }
+spec:
+  selector: { app: api-gateway }
+  ports: [{ port: 3000, targetPort: 3000 }]
+---
+# HPA on CPU 70% (design 10.2). Kafka-lag scaling needs KEDA or a custom metrics adapter.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: { name: api-gateway, namespace: app }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api-gateway }
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+---
+# NetworkPolicy (design 10.2): only allowed peers may call this service
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: api-gateway-ingress, namespace: app }
+spec:
+  podSelector: { matchLabels: { app: api-gateway } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+
+      ports: [{ port: 3000 }]

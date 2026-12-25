@@ -1,0 +1,19 @@
+# TLS with cert-manager; one host for the API, one for the web apps (design 10.2)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: yc-api
+  namespace: app
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 10m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  tls: [{ hosts: [api.example.com], secretName: yc-api-tls }]
+  rules:
+    - host: api.example.com
+      http:
+        paths:
+          - { path: /api, pathType: Prefix, backend: { service: { name: api-gateway, port: { number: 3000 } } } }
+          - { path: /socket.io, pathType: Prefix, backend: { service: { name: realtime-gateway, port: { number: 3001 } } } }

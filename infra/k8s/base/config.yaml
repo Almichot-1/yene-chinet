@@ -1,0 +1,33 @@
+# Non-secret config (design 10.2: ConfigMaps for non-secret values; Vault / Sealed Secrets for secrets)
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: yc-common, namespace: app }
+data:
+  KAFKA_BROKERS: kafka-bootstrap.kafka:9092
+  REDIS_URL: redis://redis.app:6379
+  JWT_PUBLIC_KEY_FILE: /keys/jwt-public.pem
+  JWT_ISSUER: yene-chinet-identity
+  LOG_LEVEL: info
+  S3_ENDPOINT: https://s3.amazonaws.com
+  API_GATEWAY_URL: http://api-gateway.app:3000
+  REALTIME_GATEWAY_URL: http://realtime-gateway.app:3001
+  IDENTITY_SERVICE_URL: http://identity-service.app:3010
+  CUSTOMER_SERVICE_URL: http://customer-service.app:3020
+  SUPPLY_SERVICE_URL: http://supply-service.app:3030
+  FLEET_SERVICE_URL: http://fleet-service.app:3040
+  ORDER_SERVICE_URL: http://order-service.app:3050
+  MATCHING_SERVICE_URL: http://matching-service.app:3060
+  TRIP_SERVICE_URL: http://trip-service.app:3070
+  PAYMENT_SERVICE_URL: http://payment-service.app:3080
+  NOTIFICATION_SERVICE_URL: http://notification-service.app:3090
+  ADMIN_SERVICE_URL: http://admin-service.app:3100
+---
+# Template only — create real secrets with Sealed Secrets or Vault, never commit values.
+apiVersion: v1
+kind: Secret
+metadata: { name: yc-common-secrets, namespace: app }
+type: Opaque
+stringData:
+  INTERNAL_SERVICE_SECRET: REPLACE_ME
+  S3_ACCESS_KEY: REPLACE_ME
+  S3_SECRET_KEY: REPLACE_ME

@@ -1,0 +1,75 @@
+# admin-service — design 10.2: 2+ replicas, probes, requests/limits, rolling update with maxUnavailable 0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: admin-service
+  namespace: app
+  labels: { app: admin-service, tier: business }
+spec:
+  replicas: 2
+  strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: admin-service } }
+  template:
+    metadata:
+      labels: { app: admin-service, tier: business }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "3100", prometheus.io/path: /metrics }
+    spec:
+      securityContext: { runAsNonRoot: true }
+      containers:
+        - name: admin-service
+          image: ghcr.io/OWNER/yene-chinet/admin-service:latest
+          ports: [{ containerPort: 3100 }]
+          env:
+            - { name: SERVICE_NAME, value: admin-service }
+            - { name: PORT, value: "3100" }
+            - { name: NODE_ENV, value: production }
+            - { name: RUN_MIGRATIONS, value: "false" }
+          envFrom:
+            - configMapRef: { name: yc-common }
+            - secretRef: { name: yc-common-secrets }
+            - secretRef: { name: admin-service-db }
+          volumeMounts:
+            - { name: jwt-public, mountPath: /keys, readOnly: true }
+          readinessProbe: { httpGet: { path: /health/ready, port: 3100 }, initialDelaySeconds: 10, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /health/live, port: 3100 }, initialDelaySeconds: 20, periodSeconds: 20 }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: "1", memory: 512Mi }
+      volumes:
+        - name: jwt-public
+          secret: { secretName: yc-jwt-public }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: admin-service, namespace: app }
+spec:
+  selector: { app: admin-service }
+  ports: [{ port: 3100, targetPort: 3100 }]
+---
+# Migrations run as a Job before the new version rolls out (design 10.2)
+apiVersion: batch/v1
+kind: Job
+metadata: { name: admin-service-migrate, namespace: app }
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: ghcr.io/OWNER/yene-chinet/admin-service:latest
+          command: ["npx", "prisma", "migrate", "deploy"]
+          envFrom: [{ secretRef: { name: admin-service-db } }]
+---
+# NetworkPolicy (design 10.2): only allowed peers may call this service
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: admin-service-ingress, namespace: app }
+spec:
+  podSelector: { matchLabels: { app: admin-service } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: observability } }
+        - podSelector: { matchLabels: { app: api-gateway } }
+      ports: [{ port: 3100 }]
