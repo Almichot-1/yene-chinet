@@ -1,0 +1,375 @@
+.shipments-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.shipments-layout {
+  display: grid;
+  /* Sidebar (active shipments) on the left, map on the right */
+  grid-template-columns: 360px 1fr;
+  gap: 18px;
+  align-items: start;
+}
+.map-area {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  /* Make the map visually larger on desktop */
+  min-height: 680px;
+  background: linear-gradient(
+    180deg,
+    rgba(12, 24, 60, 0.04),
+    rgba(12, 24, 60, 0.02)
+  );
+}
+.map-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--surface);
+  background-size: cover;
+  background-position: center;
+}
+.map-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.map-marker.small .marker-icon {
+  transform: scale(0.8);
+}
+.marker-icon {
+  background: var(--surface);
+  padding: 8px;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(12, 24, 60, 0.12);
+  border: 1px solid rgba(31, 58, 95, 0.08);
+}
+.network-card {
+  position: absolute;
+  left: 28px;
+  top: 24px;
+  width: 220px;
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+}
+.network-kicker {
+  font-weight: 800;
+  color: var(--text);
+  font-size: 13px;
+}
+.network-sub {
+  font-size: 13px;
+  color: var(--text);
+  margin-top: 6px;
+}
+.network-stats {
+  display: flex;
+  gap: 12px;
+  margin-top: 12px;
+}
+.network-stats .stat strong {
+  display: block;
+  color: var(--brand);
+  font-size: 20px;
+}
+.network-stats .stat span {
+  font-size: 12px;
+  color: var(--text);
+}
+.network-stats .delayed strong {
+  color: var(--bright-red);
+}
+.map-controls {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.map-controls button {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 10px 20px rgba(12, 24, 60, 0.08);
+}
+
+.sidebar-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  max-width: 420px;
+}
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.sidebar-filters .pill {
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+}
+.sidebar-filters .pill.active {
+  background: rgba(31, 58, 95, 0.06);
+  color: var(--brand);
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  padding-right: 6px;
+}
+.ship-card {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px;
+  border-radius: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.ship-card.selected {
+  background: linear-gradient(
+    180deg,
+    rgba(31, 58, 95, 0.04),
+    rgba(31, 58, 95, 0.02)
+  );
+  border: 1px solid var(--dark-blue);
+}
+.card-left .tracking {
+  font-weight: 800;
+  color: var(--brand);
+}
+.card-left .driver {
+  color: var(--text);
+  margin-top: 6px;
+}
+.card-left .route {
+  font-size: 13px;
+  color: var(--text);
+  margin-top: 6px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.card-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.eta {
+  font-weight: 800;
+  color: var(--text-strong);
+}
+.badge {
+  padding: 6px 8px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 12px;
+}
+.status-in_transit {
+  background: rgba(31, 58, 95, 0.06);
+  color: var(--brand);
+}
+.status-pickup {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+}
+.status-loading {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+}
+.sidebar-head h4 {
+  margin: 0;
+  font-size: 20px;
+  color: var(--text-strong);
+}
+.sidebar-filters {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.sidebar-filters .pill.active {
+  background: #dbe6fb;
+  color: var(--brand);
+  border-color: #dbe6fb;
+}
+.ship-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid #d7dfe9;
+  box-shadow: 0 4px 10px rgba(12, 24, 60, 0.04);
+  cursor: pointer;
+}
+.ship-card.selected {
+  border: 2px solid var(--dark-blue);
+  box-shadow: 0 8px 20px rgba(31, 58, 95, 0.12);
+}
+.tracking {
+  font-size: 20px;
+  line-height: 1.1;
+  font-weight: 800;
+  color: #1f2937;
+  letter-spacing: -0.02em;
+}
+.card-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.status-pill {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #eef2f8;
+  color: #6b7280;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.status-pill::first-letter {
+  text-transform: uppercase;
+}
+.status-in_transit .status-pill {
+  background: #eef2ff;
+  color: #c7d2fe;
+}
+.status-pickup .status-pill {
+  background: #f3f4f6;
+  color: #7c7c7c;
+}
+.status-loading .status-pill {
+  background: #f9e7d6;
+  color: #c58a4b;
+}
+.eta {
+  font-size: 12px;
+  font-weight: 800;
+  color: #4b5563;
+}
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.driver-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.avatar-sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: #eef2f7;
+  color: #6b7280;
+  font-size: 14px;
+  flex: 0 0 auto;
+}
+.driver {
+  font-size: 14px;
+  font-weight: 800;
+  color: #23272f;
+  line-height: 1.2;
+}
+.vehicle {
+  font-size: 13px;
+  color: #6b7280;
+  margin-top: 2px;
+}
+.route-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #6b7280;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.route-row .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #9ca3af;
+  flex: 0 0 auto;
+}
+.route-arrow {
+  color: var(--brand);
+  font-weight: 800;
+}
+.route-text {
+  flex: 1;
+  min-width: 0;
+}
+
+@media (max-width: 1180px) {
+  .shipments-layout {
+    grid-template-columns: 320px 1fr;
+  }
+}
+@media (max-width: 820px) {
+  .shipments-layout {
+    grid-template-columns: 1fr;
+  }
+  .map-area {
+    order: 2;
+    min-height: 360px;
+  }
+  .sidebar-panel {
+    order: 1;
+    height: auto;
+    padding: 10px;
+    max-width: none;
+    width: 100%;
+  }
+
+  /* Flexible responsive grid: auto-fit between ~2 and up to 4 columns depending on viewport */
+  .list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+    overflow: visible;
+    padding-right: 0;
+    align-items: start;
+  }
+
+  /* Ensure cards expand to fill column space and keep consistent padding */
+  .ship-card {
+    padding: 14px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  /* If viewport gets very narrow, cap to single column under 420px */
+  @media (max-width: 420px) {
+    .list {
+      grid-template-columns: 1fr;
+    }
+  }
+}
