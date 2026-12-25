@@ -14,6 +14,7 @@ jobs:
   image:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         service: [api-gateway, realtime-gateway, identity-service, customer-service, supply-service, fleet-service, order-service, matching-service, trip-service, payment-service, notification-service, admin-service]
     steps:
@@ -22,6 +23,9 @@ jobs:
         run: echo "svc=$([ -f services/${{ matrix.service }}/package.json ] && [ -f packages/events/package.json ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - if: steps.has.outputs.svc != 'true'
         run: echo "services/${{ matrix.service }} not pushed yet - skipped"
+      - id: repo
+        # registry names must be lowercase; the owner is "Almichot-1"
+        run: echo "name=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
         if: steps.has.outputs.svc == 'true'
       - uses: docker/login-action@v3
@@ -36,4 +40,4 @@ jobs:
           context: .
           file: services/${{ matrix.service }}/Dockerfile
           push: true
-          tags: ghcr.io/${{ github.repository }}/${{ matrix.service }}:${{ github.sha }}
+          tags: ghcr.io/${{ steps.repo.outputs.name }}/${{ matrix.service }}:${{ github.sha }}
