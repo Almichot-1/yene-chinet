@@ -36,8 +36,8 @@ class TokenStorage {
   /// Saves `{user, tokens: {access: {token}, refresh: {token}}}` from /auth/login or /auth/refresh.
   Future<void> saveSession(Map<String, dynamic> data) async {
     final tokens = data['tokens'];
-    final access = tokens is Map ? tokens['access']?['token']?.toString() : null;
-    final refresh = tokens is Map ? tokens['refresh']?['token']?.toString() : null;
+    final access = tokens is Map && tokens['access'] is Map ? (tokens['access'] as Map)['token']?.toString() : null;
+    final refresh = tokens is Map && tokens['refresh'] is Map ? (tokens['refresh'] as Map)['token']?.toString() : null;
     final user = data['user'];
     if (access != null && access.isNotEmpty) {
       await _storage.write(key: _accessKey, value: access);
