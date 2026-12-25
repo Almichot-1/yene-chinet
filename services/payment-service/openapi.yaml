@@ -1,0 +1,470 @@
+openapi: 3.1.0
+info:
+  title: Yene-Chinet Payment and Wallet Service
+  version: 1.0.0
+  description: |
+    Chapa checkout, verification, webhooks and refunds; the driver/agent double-entry
+    ledger, wallets and withdrawals (design Section 5.10). Public paths are reached through
+    the API Gateway under `/api/v1`; `/internal/*` is service-token only and never exposed.
+    All money is integer santim (1 ETB = 100 santim) with `currency: "ETB"`.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Through the API Gateway
+  - url: http://localhost:3080
+    description: Service directly (internal)
+tags:
+  - name: payments
+  - name: wallet
+  - name: admin
+  - name: internal
+  - name: health
+security:
+  - bearer: []
+
+paths:
+  /payments/checkout:
+    post:
+      tags: [payments]
+      summary: Start payment for an order (returns the Chapa checkout URL)
+      description: Customer only. The amount comes from the order snapshot, never from the client.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKeyRequired' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [orderId], properties: { orderId: { type: string, format: uuid } } }
+      responses:
+        '201': { description: Checkout started, content: { application/json: { schema: { $ref: '#/components/schemas/CheckoutEnvelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { description: Already paid or Idempotency-Key reused with another body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+  /payments/webhooks/chapa:
+    post:
+      tags: [payments]
+      summary: Chapa callback (public, signature checked)
+      description: |
+        The raw body is stored before processing. `x-chapa-signature` or `chapa-signature`
+        must be the hex HMAC-SHA256 of the raw body with the webhook secret. Repeated signed
+        deliveries are ignored. The payment is re-verified with Chapa before it can succeed.
+      security: []
+      parameters:
+        - { in: header, name: x-chapa-signature, schema: { type: string } }
+        - { in: header, name: chapa-signature, schema: { type: string } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { tx_ref: { type: string }, status: { type: string } } } } } }
+      responses:
+        '200': { description: Processed, duplicate or ignored, content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+  /payments/callback:
+    get:
+      tags: [payments]
+      summary: Chapa browser redirect (public; old feature kept)
+      security: []
+      parameters: [{ in: query, name: tx_ref, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: HTML page; the payment is verified with Chapa, content: { text/html: { schema: { type: string } } } }
+  /payments/verify:
+    get:
+      tags: [payments]
+      summary: Verify by tx_ref (old GET /payments/verify, kept for the apps)
+      parameters: [{ in: query, name: tx_ref, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Status, content: { application/json: { schema: { $ref: '#/components/schemas/VerifyEnvelope' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /payments/pending-count:
+    get:
+      tags: [payments]
+      summary: Number of my unpaid checkouts (old feature)
+      responses:
+        '200': { description: Count, content: { application/json: { schema: { $ref: '#/components/schemas/CountEnvelope' } } } }
+  /payments/by-order/{orderId}:
+    get:
+      tags: [payments]
+      summary: Payment of an order (owner or admin; old /payments/freight-request/:id)
+      parameters: [{ $ref: '#/components/parameters/OrderId' }]
+      responses:
+        '200': { description: Payment or null, content: { application/json: { schema: { $ref: '#/components/schemas/PaymentEnvelope' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /payments/{id}:
+    get:
+      tags: [payments]
+      summary: Payment status (owner, admin)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Payment, content: { application/json: { schema: { $ref: '#/components/schemas/PaymentEnvelope' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /payments/{id}/verify:
+    post:
+      tags: [payments]
+      summary: Check status with Chapa after the redirect
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Status after verification, content: { application/json: { schema: { $ref: '#/components/schemas/VerifyEnvelope' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+  /payments/{id}/refund:
+    post:
+      tags: [payments]
+      summary: Full or partial refund (Internal for Order, or Admin)
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/IdempotencyKeyRequired' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                amountSantim: { type: integer, minimum: 1, description: Default is everything not yet refunded }
+                reason: { type: string }
+                driverAdjustmentSantim: { type: integer, minimum: 0, description: Driver give-back when the delivery was already credited }
+      responses:
+        '201': { description: Refund result, content: { application/json: { schema: { $ref: '#/components/schemas/Envelope' } } } }
+        '422': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+
+  /wallet/me:
+    get:
+      tags: [wallet]
+      summary: Balance and held amount (driver, agent)
+      responses:
+        '200': { description: Wallet, content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { $ref: '#/components/schemas/Wallet' } } }] } } } }
+  /wallet/me/summary:
+    get:
+      tags: [wallet]
+      summary: Earnings summary from the ledger (old GET /drivers/me/earnings/summary)
+      responses:
+        '200': { description: Summary with todayEarningsSantim, weekEarningsSantim, monthEarningsSantim and trip counts (null when Trip is unavailable) }
+  /wallet/me/transactions:
+    get:
+      tags: [wallet]
+      summary: Ledger list (paged)
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/Limit' }, { in: query, name: type, schema: { type: string, enum: [credit, debit] } }]
+      responses:
+        '200': { description: Entries, content: { application/json: { schema: { $ref: '#/components/schemas/PagedEnvelope' } } } }
+  /wallet/me/withdrawals:
+    post:
+      tags: [wallet]
+      summary: Request withdrawal (the amount is held until paid or rejected)
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKeyRequired' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/WithdrawalRequest' } } } }
+      responses:
+        '201': { description: Withdrawal created with availableSantim and pendingWithdrawalSantim }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [wallet]
+      summary: Own withdrawal history
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/Limit' }]
+      responses:
+        '200': { description: Withdrawals, content: { application/json: { schema: { $ref: '#/components/schemas/PagedEnvelope' } } } }
+  /wallet/me/methods:
+    post:
+      tags: [wallet]
+      summary: Add payout method
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/PayoutMethod' } } } }
+      responses:
+        '201': { description: Method saved }
+
+  /admin/payments:
+    get:
+      tags: [admin]
+      summary: List and filter payments
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { in: query, name: status, schema: { type: string } }
+        - { in: query, name: orderId, schema: { type: string, format: uuid } }
+        - { in: query, name: customerId, schema: { type: string, format: uuid } }
+        - { in: query, name: from, schema: { type: string, format: date-time } }
+        - { in: query, name: to, schema: { type: string, format: date-time } }
+      responses:
+        '200': { description: Payments, content: { application/json: { schema: { $ref: '#/components/schemas/PagedEnvelope' } } } }
+  /admin/payments/reconciliation:
+    get:
+      tags: [admin]
+      summary: Daily reconciliation report (totals, trial balance, recent runs)
+      responses:
+        '200': { description: Report }
+  /admin/payments/{id}/sync:
+    post:
+      tags: [admin]
+      summary: Re-verify a payment with Chapa (old feature)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Payment after sync }
+  /admin/wallets:
+    get:
+      tags: [admin]
+      summary: Search wallets
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/Limit' }, { in: query, name: userId, schema: { type: string, format: uuid } }]
+      responses:
+        '200': { description: Wallets, content: { application/json: { schema: { $ref: '#/components/schemas/PagedEnvelope' } } } }
+  /admin/wallets/{userId}/adjust:
+    post:
+      tags: [admin]
+      summary: Old wallet adjustment path → ledger adjustment (Super Admin)
+      parameters: [{ in: path, name: userId, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amountSantim, type, description]
+              properties: { amountSantim: { type: integer, minimum: 1 }, type: { type: string, enum: [credit, debit] }, category: { type: string }, description: { type: string } }
+      responses:
+        '201': { description: Adjusted }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/ledger/adjustment:
+    post:
+      tags: [admin]
+      summary: Manual adjustment with reason (Super Admin, audited)
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKeyRequired' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId, amountSantim, type, reason]
+              properties: { userId: { type: string, format: uuid }, amountSantim: { type: integer, minimum: 1 }, type: { type: string, enum: [credit, debit] }, reason: { type: string }, category: { type: string } }
+      responses:
+        '201': { description: Posted }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /admin/ledger/trial-balance:
+    get:
+      tags: [admin]
+      summary: Check debits equal credits
+      responses:
+        '200': { description: Trial balance, content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { $ref: '#/components/schemas/TrialBalance' } } }] } } } }
+  /admin/transactions:
+    get:
+      tags: [admin]
+      summary: Wallet ledger entries (old admin transactions list)
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { in: query, name: userId, schema: { type: string, format: uuid } }
+        - { in: query, name: walletId, schema: { type: string, format: uuid } }
+        - { in: query, name: type, schema: { type: string, enum: [credit, debit] } }
+        - { in: query, name: kind, schema: { type: string } }
+      responses:
+        '200': { description: Entries, content: { application/json: { schema: { $ref: '#/components/schemas/PagedEnvelope' } } } }
+  /admin/withdrawals:
+    get:
+      tags: [admin]
+      summary: Withdrawal queue
+      parameters: [{ $ref: '#/components/parameters/Page' }, { $ref: '#/components/parameters/Limit' }, { in: query, name: status, schema: { type: string } }]
+      responses:
+        '200': { description: Withdrawals, content: { application/json: { schema: { $ref: '#/components/schemas/PagedEnvelope' } } } }
+  /admin/withdrawals/{id}/approve:
+    post:
+      tags: [admin]
+      summary: Approve (records the payout reference, money leaves the wallet, status PAID)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { reference: { type: string }, bankReference: { type: string }, transactionId: { type: string } } } } } }
+      responses:
+        '200': { description: Withdrawal }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/withdrawals/{id}/reject:
+    post:
+      tags: [admin]
+      summary: Reject and release hold
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string } } } } } }
+      responses:
+        '200': { description: Withdrawal }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/withdrawals/{id}:
+    patch:
+      tags: [admin]
+      summary: Old two-step review (approved → paid, or rejected)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties: { status: { type: string, enum: [approved, rejected, paid] }, bankReference: { type: string }, transactionId: { type: string }, rejectionReason: { type: string } }
+      responses:
+        '200': { description: Withdrawal }
+
+  /internal/payments/checkout:
+    post:
+      tags: [internal]
+      summary: Order → Payment checkout for the quoted amount
+      security: [{ serviceToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKeyOptional' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId, customerId, amountSantim, subtotalSantim, vatSantim, platformFeeSantim]
+              properties:
+                orderId: { type: string, format: uuid }
+                customerId: { type: string, format: uuid }
+                amountSantim: { type: integer, minimum: 1 }
+                subtotalSantim: { type: integer, minimum: 0 }
+                vatSantim: { type: integer, minimum: 0 }
+                platformFeeSantim: { type: integer, minimum: 0 }
+                currency: { type: string, enum: [ETB] }
+                customer: { type: object, properties: { fullName: { type: string }, email: { type: string }, phone: { type: string } } }
+      responses:
+        '201': { description: Checkout, content: { application/json: { schema: { $ref: '#/components/schemas/CheckoutEnvelope' } } } }
+  /internal/payments/by-order/{orderId}:
+    get:
+      tags: [internal]
+      summary: Payment lookup
+      security: [{ serviceToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/OrderId' }]
+      responses:
+        '200': { description: Payment or null }
+  /internal/payments/stats:
+    get:
+      tags: [internal]
+      summary: Dashboard numbers (todayRevenueSantim, todayPlatformRevenueSantim, pendingWithdrawals)
+      security: [{ serviceToken: [] }]
+      responses:
+        '200': { description: Stats }
+  /internal/wallets/{userId}/ensure:
+    post:
+      tags: [internal]
+      summary: Create the wallet if missing
+      security: [{ serviceToken: [] }]
+      parameters: [{ in: path, name: userId, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '201': { description: Wallet }
+  /internal/wallets/{userId}/withdrawals:
+    post:
+      tags: [internal]
+      summary: Withdrawal on behalf of a user (Supply, agent commission payout)
+      security: [{ serviceToken: [] }]
+      parameters: [{ in: path, name: userId, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { required: true, content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/WithdrawalRequest' }, { properties: { role: { type: string, enum: [DRIVER, AGENT] } } }] } } } }
+      responses:
+        '201': { description: Withdrawal created }
+
+  /health/live:
+    get: { tags: [health], security: [], summary: Liveness, responses: { '200': { description: ok } } }
+  /health/ready:
+    get: { tags: [health], security: [], summary: Readiness (database, Kafka), responses: { '200': { description: ready }, '503': { description: not ready } } }
+  /metrics:
+    get: { tags: [health], security: [], summary: Prometheus metrics, responses: { '200': { description: metrics } } }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT, description: RS256 access token from Identity }
+    serviceToken: { type: http, scheme: bearer, bearerFormat: JWT, description: HS256 service token, audience payment-service }
+  parameters:
+    Id: { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+    OrderId: { in: path, name: orderId, required: true, schema: { type: string, format: uuid } }
+    Page: { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+    Limit: { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    IdempotencyKeyRequired: { in: header, name: Idempotency-Key, required: true, schema: { type: string, maxLength: 200 } }
+    IdempotencyKeyOptional: { in: header, name: Idempotency-Key, required: false, schema: { type: string, maxLength: 200 } }
+  responses:
+    Error: { description: Error in the standard format, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties: { code: { type: string, example: PAYMENT_ALREADY_SUCCEEDED }, message: { type: string }, details: { type: object }, requestId: { type: string } }
+    Envelope:
+      type: object
+      properties: { success: { type: boolean, const: true }, message: { type: string }, data: {} }
+    PagedEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - type: object
+          properties:
+            data: { type: array, items: { type: object } }
+            meta: { type: object, properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer } } }
+    CountEnvelope:
+      allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { type: object, properties: { count: { type: integer } } } } }]
+    Payment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        orderId: { type: string, format: uuid }
+        customerId: { type: string, format: uuid }
+        provider: { type: string, example: CHAPA }
+        status: { type: string, enum: [PENDING, SUCCEEDED, FAILED, REFUND_PENDING, PARTIALLY_REFUNDED, REFUNDED] }
+        amountSantim: { type: integer }
+        subtotalSantim: { type: integer }
+        vatSantim: { type: integer }
+        platformFeeSantim: { type: integer }
+        refundedSantim: { type: integer }
+        currency: { type: string, example: ETB }
+        txRef: { type: [string, 'null'] }
+        disputeHold: { type: boolean }
+        failureReason: { type: [string, 'null'] }
+        succeededAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PaymentEnvelope:
+      allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { $ref: '#/components/schemas/Payment' } } }]
+    VerifyEnvelope:
+      allOf: [{ $ref: '#/components/schemas/Envelope' }, { properties: { data: { type: object, properties: { status: { type: string }, payment: { $ref: '#/components/schemas/Payment' } } } } }]
+    CheckoutEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/Envelope'
+        - properties:
+            data:
+              type: object
+              properties:
+                paymentId: { type: string, format: uuid }
+                orderId: { type: string, format: uuid }
+                checkoutUrl: { type: string, format: uri }
+                txRef: { type: string, example: yc-11111111-1111-4111-8111-111111111111-9f3a2b }
+                status: { type: string }
+                amountSantim: { type: integer }
+                currency: { type: string }
+    Wallet:
+      type: object
+      properties:
+        walletId: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        currency: { type: string }
+        balanceSantim: { type: integer, description: Sum of posted ledger entries }
+        heldSantim: { type: integer, description: Credit held by an open dispute }
+        pendingWithdrawalSantim: { type: integer }
+        availableSantim: { type: integer }
+    PayoutMethod:
+      type: object
+      required: [method]
+      properties:
+        method: { type: string, enum: [bank_transfer, mobile_money] }
+        bankName: { type: string }
+        accountNumber: { type: string }
+        accountHolder: { type: string }
+        phone: { type: string }
+        isDefault: { type: boolean }
+    WithdrawalRequest:
+      allOf:
+        - $ref: '#/components/schemas/PayoutMethod'
+        - type: object
+          required: [amountSantim]
+          properties: { amountSantim: { type: integer, minimum: 1 }, methodId: { type: string, format: uuid } }
+    TrialBalance:
+      type: object
+      properties:
+        debitsSantim: { type: integer }
+        creditsSantim: { type: integer }
+        balanced: { type: boolean }
+        accounts: { type: array, items: { type: object, properties: { code: { type: string }, debitsSantim: { type: integer }, creditsSantim: { type: integer }, netSantim: { type: integer } } } }
