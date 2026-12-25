@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Debug builds point at localhost / LAN dev backends over HTTP, so
+         cleartext is allowed here. This file lives in the debug source set and
+         only ever ships in debug APKs. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
