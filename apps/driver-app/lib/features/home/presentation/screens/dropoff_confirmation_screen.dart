@@ -281,7 +281,7 @@ class _DropoffConfirmationScreenState
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  trip.dropoffAddress ?? context.tr('dropoff_destination_default'),
+                  trip.dropoffAddress,
                   style: TextStyle(
                     color: colors.danger,
                     fontWeight: FontWeight.w800,
