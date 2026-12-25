@@ -86,7 +86,7 @@ jobs:
       - name: unit and contract tests
         if: steps.has.outputs.svc == 'true'
         working-directory: services/${{ matrix.service }}
-        run: pnpm test -- --coverage
+        run: pnpm test --coverage
       - name: build image
         if: steps.has.outputs.svc == 'true'
         run: docker build -f services/${{ matrix.service }}/Dockerfile -t yc/${{ matrix.service }}:${{ github.sha }} .
