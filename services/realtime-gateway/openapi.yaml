@@ -1,0 +1,88 @@
+openapi: 3.1.0
+info:
+  title: Yene-Chinet Realtime Gateway
+  version: 1.0.0
+  description: |
+    Socket.IO edge service (design 5.2, 8.3). This file covers the HTTP part. The socket contract
+    (rooms and events) is in README.md and in `packages/events/src/realtime.ts`.
+    Clients connect to the Socket.IO endpoint `/socket.io/` on this host with `auth: { token: <access token> }`.
+    `/internal/*` is reachable only inside the cluster with a service token.
+servers:
+  - url: http://localhost:3001
+paths:
+  /internal/realtime/emit:
+    post:
+      summary: Push one message to one or more rooms (used by Trip, Matching, Notification, ...)
+      security: [{ serviceToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rooms, event]
+              properties:
+                rooms:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { type: string, pattern: '^(user|order|driver|org):[A-Za-z0-9_-]{1,64}$|^dispatch$' }
+                  example: ['order:8c1f1a2e-7d43-4c1e-9d55-0b5d3c0f9a11', 'dispatch']
+                event: { type: string, example: trip.location }
+                payload: { type: object, additionalProperties: true }
+      responses:
+        '202':
+          description: Accepted. `delivered` is false when skipped (duplicate offer.new or no valid room).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      accepted: { type: boolean }
+                      delivered: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /health/live:
+    get:
+      summary: Liveness
+      responses: { '200': { description: alive } }
+  /health/ready:
+    get:
+      summary: Readiness (Redis adapter and Kafka)
+      responses: { '200': { description: ready }, '503': { description: not ready } }
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      responses: { '200': { description: metrics } }
+components:
+  securitySchemes:
+    serviceToken: { type: http, scheme: bearer, description: Short-lived HS256 service token (audience realtime-gateway) }
+  responses:
+    Error:
+      description: Standard error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  details: { type: object }
+                  requestId: { type: string }
+  schemas:
+    RealtimeMessage:
+      description: Body of every server → client socket event
+      type: object
+      required: [eventId, type, timestamp, payload]
+      properties:
+        eventId: { type: string }
+        type: { type: string }
+        timestamp: { type: string, format: date-time }
+        payload: { type: object, additionalProperties: true }
