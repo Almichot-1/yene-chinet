@@ -1,0 +1,72 @@
+.fleet-login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: #f4f6fa;
+  padding: 16px;
+}
+
+.fleet-login-card {
+  width: 100%;
+  max-width: 380px;
+  background: #fff;
+  border: 1px solid #e3e7ee;
+  border-radius: 16px;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+}
+
+.fleet-login-card img {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+
+.fleet-login-card h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.fleet-login-card p {
+  margin: 0;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.fleet-login-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.fleet-login-card input {
+  border: 1px solid #d7dbe3;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+
+.fleet-login-card button {
+  margin-top: 6px;
+  border: 0;
+  border-radius: 10px;
+  padding: 11px;
+  background: #f59e0b;
+  color: #111827;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fleet-login-card button:disabled {
+  opacity: 0.6;
+}
+
+.fleet-login-error {
+  color: #b91c1c !important;
+}
