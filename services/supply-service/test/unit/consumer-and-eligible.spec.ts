@@ -76,6 +76,27 @@ describe('supply event handlers', () => {
   });
 });
 
+describe('ensureDriver race', () => {
+  it('returns the row written by a concurrent creator instead of failing with a unique error', async () => {
+    const { prisma, drivers } = build();
+    const real = prisma.$transaction.bind(prisma);
+    prisma.$transaction = async () => {
+      // the identity.user.registered consumer wins the race and writes the row first
+      await prisma.driver.create({ data: { id: 'race-1', fullName: 'Consumer wrote me' } });
+      throw Object.assign(new Error('Unique constraint failed on the fields: (`id`)'), { code: 'P2002' });
+    };
+    const row = await drivers.ensureDriver('race-1');
+    expect(row.fullName).toBe('Consumer wrote me');
+    prisma.$transaction = real;
+  });
+
+  it('still throws other errors', async () => {
+    const { prisma, drivers } = build();
+    prisma.$transaction = async () => { throw Object.assign(new Error('boom'), { code: 'P2010' }); };
+    await expect(drivers.ensureDriver('race-2')).rejects.toThrow('boom');
+  });
+});
+
 describe('GET /internal/drivers/eligible', () => {
   it('returns only online, unlocked, idle drivers whose vehicle fits', async () => {
     const { prisma, presence, drivers } = build();

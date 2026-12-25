@@ -100,7 +100,18 @@ export class DriverService {
       await this.outbox.add(tx, 'supply.driver_registered', { driverId: userId, userId, agentId: opts.agentId ?? null }, { aggregateId: userId, aggregateType: 'driver' });
       return d;
     };
-    return db ? create(db) : this.prisma.$transaction(create);
+    if (db) return create(db);
+    try {
+      return await this.prisma.$transaction(create);
+    } catch (err: any) {
+      // identity.user.registered and the first API call can create the row at the same time;
+      // the loser of that race reads the row the winner wrote instead of returning 409.
+      if (err?.code === 'P2002') {
+        const row = await this.prisma.driver.findUnique({ where: { id: userId } });
+        if (row) return row;
+      }
+      throw err;
+    }
   }
 
   async profile(driverId: string) {
