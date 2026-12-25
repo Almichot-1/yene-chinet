@@ -118,7 +118,7 @@ class ActiveTripNotifier extends Notifier<AsyncValue<Trip?>> {
       final result = await _repository.updateTripStatus(current.id, newStatus);
       state = AsyncValue.data(result);
       return result;
-    } catch (e, _) {
+    } catch (e) {
       state = AsyncValue.data(current);
       return null;
     }
@@ -179,7 +179,7 @@ class ActiveTripNotifier extends Notifier<AsyncValue<Trip?>> {
       final result = await _repository.confirmPickup(tripId, photoUrls);
       state = AsyncValue.data(result);
       return result;
-    } catch (e, _) {
+    } catch (e) {
       state = AsyncValue.data(current);
       return null;
     }
@@ -240,7 +240,7 @@ class ActiveTripNotifier extends Notifier<AsyncValue<Trip?>> {
       final result = await _repository.confirmDelivery(tripId, photoUrls);
       state = AsyncValue.data(result);
       return result;
-    } catch (e, _) {
+    } catch (e) {
       state = AsyncValue.data(current);
       return null;
     }
