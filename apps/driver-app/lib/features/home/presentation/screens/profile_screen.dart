@@ -307,7 +307,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final driver = _driver;
     final fullName = driver?.fullName ?? context.tr('profile_unknown_user');
     final phone = driver?.phone ?? '';
-    final email = driver?.email;
     final profileImageUrl = driver?.profileImageUrl;
     final role = driver?.role ?? '';
 
@@ -342,7 +341,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final nationalIdNumber = driver?.nationalIdNumber ?? '';
 
     final completedTrips = driver?.completedTrips ?? 0;
-    final driverStatusLevel = driver?.onlineStatus == true ? 1 : 0;
 
     return RefreshIndicator(
       onRefresh: () => _loadUser(isPullToRefresh: true),
