@@ -92,8 +92,9 @@ jobs:
         run: docker build -f services/${{ matrix.service }}/Dockerfile -t yc/${{ matrix.service }}:${{ github.sha }} .
       - name: scan image (Trivy)
         if: steps.has.outputs.svc == 'true'
-        uses: aquasecurity/trivy-action@v0.33.1
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           image-ref: yc/${{ matrix.service }}:${{ github.sha }}
           severity: CRITICAL,HIGH
           exit-code: "0"
