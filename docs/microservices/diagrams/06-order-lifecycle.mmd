@@ -1,0 +1,26 @@
+%% Order status machine (design 7.2) — transcribed from images/06-order-lifecycle.png
+stateDiagram-v2
+  [*] --> DRAFT: customer starts request
+  DRAFT --> QUOTED: pricing quote created
+  QUOTED --> AWAITING_PAYMENT: customer clicks checkout
+  AWAITING_PAYMENT --> SEARCHING: payment.succeeded
+  AWAITING_PAYMENT --> CANCELLED: customer cancels or payment timeout
+  SEARCHING --> SEARCHING: offer expired or rejected, next batch
+  SEARCHING --> ASSIGNED: driver accepts offer
+  ASSIGNED --> SEARCHING: driver cancels (re-match, no extra charge)
+  SEARCHING --> NO_DRIVER: no driver after N batches
+  NO_DRIVER --> SEARCHING: customer retries search
+  NO_DRIVER --> REFUND_PENDING: customer cancels
+  ASSIGNED --> PICKED_UP: pickup proof and customer confirm
+  ASSIGNED --> DISPUTED: dispute opened before pickup
+  PICKED_UP --> IN_TRANSIT: truck moves
+  IN_TRANSIT --> DELIVERED: delivery proof and customer confirm
+  IN_TRANSIT --> DISPUTED: damage, delay, or lost cargo
+  DELIVERED --> DISPUTED: dispute within 48 hours
+  DELIVERED --> COMPLETED: wallet credited and receipt sent
+  DISPUTED --> COMPLETED: admin resolves for driver
+  DISPUTED --> REFUND_PENDING: admin resolves for customer
+  REFUND_PENDING --> REFUNDED: payment.refunded
+  COMPLETED --> [*]
+  REFUNDED --> [*]
+  CANCELLED --> [*]

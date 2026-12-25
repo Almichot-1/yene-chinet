@@ -1,0 +1,36 @@
+@startuml workflow-4-deployment-cicd
+' Workflow 4 (assignment section 4): from a GitHub commit through build, test and containers to the environment.
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+title Workflow 4 — Deployment / CI-CD (.github/workflows/ci.yml, images.yml)
+|Developer|
+start
+:Commit on a feature branch;
+:Open pull request;
+|GitHub Actions (ci.yml)|
+fork
+  :packages job\npnpm install --frozen-lockfile\nbuild + test shared packages;
+fork again
+  :web-apps job\nnpm ci + npm run build\n(admin-web, fleet-web);
+fork again
+  :flutter-apps job\nflutter analyze + test;
+end fork
+:services matrix (12 jobs)\nprisma generate · tsc build ·\nunit + contract tests (jest --coverage);
+:docker build (one image per service);
+:Trivy image scan (CRITICAL/HIGH);
+|Reviewer|
+:Review + approve PR;
+:Merge to main;
+|GitHub Actions (images.yml)|
+:Build and push 12 images\nghcr.io/<repo>/<service>:<sha>;
+|Environment|
+if (Local / staging?) then (Compose)
+  :docker compose up -d --build\nmigrations run on container start;
+else (Kubernetes)
+  :prisma migrate deploy Job per service;
+  :Rolling update (maxUnavailable 0,\nreadiness /health/ready);
+endif
+:Smoke test: infra/e2e/order_flow.py\n(order -> pay -> match -> trip -> payout);
+stop
+@enduml

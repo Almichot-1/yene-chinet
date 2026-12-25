@@ -1,0 +1,154 @@
+@startuml component-diagram
+' UML component diagram, ball-and-socket notation (assignment section 5).
+' Ball = provided interface, socket = required interface. Render: plantuml component-diagram.puml
+skinparam componentStyle uml2
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 11
+skinparam linetype polyline
+left to right direction
+skinparam nodesep 25
+skinparam ranksep 60
+title Yene-Chinet — component diagram (provided ○ / required ◡ interfaces)
+
+package "Clients" {
+  [Customer App\n(Flutter)] as capp
+  [Driver App\n(Flutter)] as dapp
+  [Agent App\n(Flutter)] as aapp
+  [Admin Web\n(React)] as aweb
+  [Fleet Web\n(React)] as fweb
+}
+
+package "Edge" {
+  component "API Gateway" as gw
+  component "Realtime Gateway" as rt
+  () "REST /api/v1/*" as IREST
+  () "Socket.IO rooms\n(order., trip., offer.*)" as IWS
+  () "IRealtimeEmit\nPOST /internal/realtime/emit" as IEMIT
+  gw -- IREST
+  rt -- IWS
+  rt -- IEMIT
+}
+
+package "Business services (one PostgreSQL database each)" {
+  component "Identity" as idn
+  component "Customer" as cus
+  component "Supply\n(driver · agent · kyc)" as sup
+  component "Fleet" as flt
+  component "Order & Pricing" as ord
+  component "Matching" as mat
+  component "Trip & Tracking\n(+ reviews)" as trp
+  component "Payment & Wallet" as pay
+  component "Notification" as ntf
+  component "Admin & Trust\n(audit · disputes · reports)" as adm
+
+  () "IAuth /auth, /users" as IAUTH
+  () "IUserDirectory\n/internal/users" as IUSR
+  () "ICustomers /customers" as ICUS
+  () "IDrivers /drivers, /agents, /kyc\n+ eligible, lock" as IDRV
+  () "IFleet /fleet" as IFLT
+  () "IOrders /orders, /quotes,\n/pricing + order snapshot" as IORD
+  () "IOffers /offers" as IOFF
+  () "ITrips /trips, /reviews\n+ confirmations" as ITRP
+  () "IPayments /payments, /wallet\n+ checkout" as IPAY
+  () "INotify\nPOST /internal/notifications" as INTF
+  () "IBackOffice /admin/*,\n/disputes, exports" as IADM
+
+  idn -- IAUTH
+  idn -- IUSR
+  cus -- ICUS
+  sup -- IDRV
+  flt -- IFLT
+  ord -- IORD
+  mat -- IOFF
+  trp -- ITRP
+  pay -- IPAY
+  ntf -- INTF
+  adm -- IADM
+}
+
+package "Infrastructure (reused components)" {
+  component "Kafka / Redpanda" as kafka
+  component "Redis\n(GEO, locks, cache)" as redis
+  component "MinIO / S3\n(storage-kit)" as minio
+  () "IEventBus\nyc.<domain>.events" as IBUS
+  () "IGeoLock" as IGEO
+  () "IObjectStore\n(pre-signed URLs)" as IOBJ
+  kafka -- IBUS
+  redis -- IGEO
+  minio -- IOBJ
+}
+
+package "External providers (reused services)" {
+  component "Chapa\n(test / mock mode)" as chapa
+  component "SMS · FCM · SMTP" as msg
+  component "OSRM (routing)" as osrm
+  () "IChapaCheckout" as ICHAPA
+  () "IMessaging" as IMSG
+  () "IRouting" as IROUTE
+  chapa -- ICHAPA
+  msg -- IMSG
+  osrm -- IROUTE
+}
+
+' ---- required interfaces (sockets)
+capp --( IREST
+dapp --( IREST
+aapp --( IREST
+aweb --( IREST
+fweb --( IREST
+capp --( IWS
+dapp --( IWS
+aweb --( IWS
+fweb --( IWS
+
+gw --( IAUTH
+gw --( ICUS
+gw --( IDRV
+gw --( IFLT
+gw --( IORD
+gw --( IOFF
+gw --( ITRP
+gw --( IPAY
+gw --( IADM
+gw --( IUSR
+rt --( IORD
+rt --( IBUS
+
+ord --( IPAY
+ord --( ITRP
+mat --( IDRV
+mat --( IORD
+mat --( IGEO
+mat --( IEMIT
+trp --( IORD
+trp --( IEMIT
+trp --( IROUTE
+pay --( IORD
+pay --( ICHAPA
+flt --( IORD
+flt --( IUSR
+sup --( IUSR
+sup --( IGEO
+sup --( IOBJ
+idn --( INTF
+ntf --( IUSR
+ntf --( IMSG
+ntf --( IEMIT
+adm --( IORD
+adm --( ITRP
+adm --( INTF
+adm --( IOBJ
+ord --( IOBJ
+trp --( IOBJ
+ord --( IROUTE
+
+note bottom of kafka
+  Every business service publishes its events through a
+  transactional outbox to its own topic yc.<domain>.events and
+  consumes the topics it needs (idempotent by eventId).
+  Contract: packages/events/asyncapi.yaml (AsyncAPI 3.0).
+  These 10 "requires IEventBus" sockets are omitted for readability;
+  see component-diagram-detailed.puml.
+end note
+@enduml
