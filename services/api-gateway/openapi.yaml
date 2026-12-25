@@ -1,0 +1,23 @@
+openapi: 3.1.0
+info:
+  title: API Gateway
+  version: 1.0.0
+  description: |
+    Single public entry point (design 5.1, 8.2). It has no business endpoints. It routes
+    `/api/v1/<prefix>/*` to the owning service (see src/routing/route-table.ts), checks the
+    RS256 access token, rate-limits per user/IP (stricter on /auth and /payments), blocks
+    `/internal/*`, adds X-User-Id, X-User-Role, X-Org-Id, X-Request-Id, X-Correlation-Id,
+    limits bodies to 10 MB, and returns the standard error format. Each service's
+    openapi.yaml documents the routed paths.
+servers: [{ url: http://localhost:3000 }]
+paths:
+  /health/live: { get: { summary: Liveness, responses: { "200": { description: OK } } } }
+  /health/ready: { get: { summary: Readiness (Redis), responses: { "200": { description: OK }, "503": { description: Not ready } } } }
+  /metrics: { get: { summary: Prometheus metrics, responses: { "200": { description: OK } } } }
+  /api/v1/{path}:
+    parameters: [{ name: path, in: path, required: true, schema: { type: string } }]
+    get: { summary: Proxied to the owning service, responses: { default: { description: Upstream response } } }
+    post: { summary: Proxied to the owning service, responses: { default: { description: Upstream response } } }
+    put: { summary: Proxied to the owning service, responses: { default: { description: Upstream response } } }
+    patch: { summary: Proxied to the owning service, responses: { default: { description: Upstream response } } }
+    delete: { summary: Proxied to the owning service, responses: { default: { description: Upstream response } } }
