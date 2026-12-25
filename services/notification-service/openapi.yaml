@@ -1,0 +1,107 @@
+openapi: 3.1.0
+info:
+  title: Notification Service
+  version: 1.0.0
+  description: |
+    Push (FCM), SMS (mySMSEthiopia), email (SMTP) and in-app messages from one place (design 5.11).
+    Templates use {{name}} placeholders in en, am, om, ti. OTP and money alerts always go to SMS.
+    Success { success, data, meta? }; errors { error: { code, message, details, requestId } }.
+servers:
+  - url: http://localhost:3000/api/v1
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceToken: { type: http, scheme: bearer }
+  schemas:
+    Error:
+      type: object
+      properties: { error: { type: object, properties: { code: { type: string }, message: { type: string }, details: { type: object }, requestId: { type: string } } } }
+    Channel: { type: string, enum: [in_app, push, sms, email] }
+    InboxItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        body: { type: string }
+        message: { type: string, description: Same as body (old field) }
+        type: { type: string, description: 'status_update | trip_update | payment | offer_update | verification | system' }
+        templateKey: { type: string }
+        isRead: { type: boolean }
+        readAt: { type: [string, 'null'], format: date-time }
+        orderId: { type: [string, 'null'] }
+        tripId: { type: [string, 'null'] }
+        offerId: { type: [string, 'null'] }
+        data: { type: object }
+        createdAt: { type: string, format: date-time }
+    SendRequest:
+      type: object
+      required: [templateKey]
+      properties:
+        templateKey: { type: string, example: otp_code }
+        userId: { type: [string, 'null'], format: uuid }
+        to: { type: [object, 'null'], properties: { phone: { type: [string, 'null'] }, email: { type: [string, 'null'] } } }
+        channels: { type: [array, 'null'], items: { $ref: '#/components/schemas/Channel' } }
+        locale: { type: [string, 'null'], enum: [en, am, om, ti, null] }
+        data: { type: object }
+  responses:
+    Error: { description: Error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+paths:
+  /notifications/devices:
+    post:
+      summary: Register or refresh an FCM device token
+      tags: [Devices]
+      requestBody: { content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string }, deviceType: { type: string, default: mobile } } } } } }
+      responses: { '200': { description: OK } }
+  /notifications/devices/unregister:
+    post: { summary: "Remove a device token (body { token }; old fcm-token/unregister)", tags: [Devices], responses: { '200': { description: OK } } }
+  /notifications/devices/{token}:
+    delete: { summary: Remove a device token, tags: [Devices], parameters: [{ name: token, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /notifications/me:
+    get:
+      summary: In-app inbox (paged; meta includes unreadCount)
+      tags: [Inbox]
+      parameters: [{ name: page, in: query, schema: { type: integer } }, { name: limit, in: query, schema: { type: integer } }, { name: unread, in: query, schema: { type: boolean } }]
+      responses: { '200': { description: 'data: InboxItem[], meta: { page, limit, total, unreadCount }' } }
+  /notifications/me/unread-count:
+    get: { summary: Unread count, tags: [Inbox], responses: { '200': { description: '{ count }' } } }
+  /notifications/me/{id}/read:
+    post: { summary: Mark read, tags: [Inbox], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK }, '404': { $ref: '#/components/responses/Error' } } }
+  /notifications/me/read-all:
+    post: { summary: Mark all read, tags: [Inbox], responses: { '200': { description: OK } } }
+  /notifications/me/{id}:
+    delete: { summary: Delete one, tags: [Inbox], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /notifications/me/delete:
+    post: { summary: "Delete many (body { ids })", tags: [Inbox], responses: { '200': { description: OK } } }
+  /notifications/me/preferences:
+    get: { summary: Notification preferences, tags: [Preferences], responses: { '200': { description: OK } } }
+    patch: { summary: Update preferences (notificationsEnabled, language, pushEnabled, smsEnabled, emailEnabled), tags: [Preferences], responses: { '200': { description: OK } } }
+  /admin/notifications/templates:
+    get: { summary: List templates with the newest text per language (Admin), tags: [Admin], responses: { '200': { description: OK } } }
+  /admin/notifications/templates/{key}:
+    put:
+      summary: Edit template text for one language (adds a new version)
+      tags: [Admin]
+      parameters: [{ name: key, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, required: [title, body], properties: { language: { type: string }, title: { type: string }, body: { type: string }, channels: { type: array, items: { $ref: '#/components/schemas/Channel' } }, category: { type: string, enum: [OTP, MONEY, GENERAL] } } } } } }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' } }
+  /admin/notifications/broadcast:
+    post:
+      summary: "Broadcast to a role, an org, or user ids (city filter not available — 422)"
+      tags: [Admin]
+      requestBody: { content: { application/json: { schema: { type: object, required: [title, body], properties: { title: { type: string }, body: { type: string }, role: { type: string }, orgId: { type: string }, userIds: { type: array, items: { type: string } }, city: { type: string }, channels: { type: array, items: { $ref: '#/components/schemas/Channel' } } } } } } }
+      responses: { '202': { description: '{ queued }' }, '422': { $ref: '#/components/responses/Error' } }
+  /admin/notifications/send:
+    post: { summary: "Old admin send ({ title, body, role? | targetUserId? })", tags: [Admin], responses: { '202': { description: OK } } }
+  /admin/notifications/log:
+    get: { summary: "Delivery log and failures (?status=QUEUED|SENT|FAILED|DEAD|SKIPPED&channel&userId&templateKey)", tags: [Admin], responses: { '200': { description: Paged list } } }
+  /internal/notifications:
+    post:
+      summary: Request a send by template key, user and data (service token). Queues and returns.
+      tags: [Internal]
+      security: [{ serviceToken: [] }]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/SendRequest' } } } }
+      responses: { '202': { description: '{ messageId, channels }' }, '422': { $ref: '#/components/responses/Error' } }
+  /health/live: { get: { security: [], responses: { '200': { description: OK } } } }
+  /health/ready: { get: { security: [], responses: { '200': { description: OK }, '503': { description: Not ready } } } }
