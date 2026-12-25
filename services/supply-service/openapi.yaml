@@ -1,0 +1,595 @@
+openapi: 3.1.0
+info:
+  title: Yene-Chinet Supply Service
+  version: 1.0.0
+  description: |
+    Drivers, vehicles, agents, KYC and online state (design Section 5.5; modules driver, agent, kyc).
+    Public paths are reached through the API Gateway under /api/v1. /internal/* needs a service token.
+    Success body: { success: true, data, message?, meta? }. Errors: { error: { code, message, details, requestId } }.
+    Money is integer santim. Status values are UPPER_CASE.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Through the API Gateway
+  - url: http://localhost:3030
+    description: Direct (cluster-internal)
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceToken: { type: http, scheme: bearer, description: Short-lived HS256 service token (audience supply-service) }
+  parameters:
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties: { code: { type: string }, message: { type: string }, details: { type: object }, requestId: { type: string } }
+    Success:
+      type: object
+      properties: { success: { type: boolean }, data: {}, message: { type: string }, meta: { type: object, properties: { page: { type: integer }, limit: { type: integer }, total: { type: integer } } } }
+paths:
+  /drivers/me:
+    get:
+      summary: "Driver profile, status, documents (signed URLs), vehicles, KYC cases, eligibility"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    patch:
+      summary: "Update profile, languages, licence number, national ID, active vehicle"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/me/vehicles:
+    get:
+      summary: "List own vehicles (old GET /vehicles/my)"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    post:
+      summary: "Add a vehicle (plate, type, capacity); optional document keys open vehicle KYC cases"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/me/vehicles/{id}:
+    patch:
+      summary: "Edit vehicle (identity changes send it back to verification)"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/me/documents/upload-url:
+    post:
+      summary: "Pre-signed upload URL for a KYC file (storage-kit, bucket yc-kyc)"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/me/documents:
+    post:
+      summary: "Link an uploaded file to a document type"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/me/online:
+    post:
+      summary: "Go online with GPS position"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/me/offline:
+    post:
+      summary: "Go offline"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/me/location:
+    post:
+      summary: "Heartbeat: update GPS and heading (every 30 s; 90 s without one = OFFLINE)"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/me/eligibility:
+    get:
+      summary: "Matching eligibility with missing requirements (old feature)"
+      description: "Auth: DRIVER"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/online-count:
+    get:
+      summary: "Number of online drivers (old feature)"
+      description: "Auth: Any logged-in user"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /drivers/nearby:
+    get:
+      summary: "Anonymous positions of online drivers near a point (old customer map)"
+      description: "Auth: Any logged-in user"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me:
+    get:
+      summary: "Agent profile, status, rating, territories, stats"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/online:
+    post:
+      summary: "Start work in territory"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/offline:
+    post:
+      summary: "Stop work"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/tasks:
+    get:
+      summary: "Assigned onboarding tasks"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    post:
+      summary: "Register a driver on site (creates the driver account via Identity when missing)"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/tasks/{id}/accept:
+    post:
+      summary: "Accept task"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/tasks/{id}/visit:
+    post:
+      summary: "Record field visit (GPS, notes, time)"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/tasks/{id}/upload-url:
+    post:
+      summary: "Pre-signed upload URL for a task document"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/tasks/{id}/documents:
+    post:
+      summary: "Link an uploaded document to the task driver"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/tasks/{id}/vehicle:
+    post:
+      summary: "Add the task driver vehicle"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/tasks/{id}/submit:
+    post:
+      summary: "Open the KYC cases for the driver in this task (needs ID, licence, registration, insurance)"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/commissions:
+    get:
+      summary: "Commission list"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/withdrawals:
+    post:
+      summary: "Request commission payout (forwarded to Payment and Wallet)"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/documents/upload-url:
+    post:
+      summary: "Pre-signed upload URL for the agent own identity document"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /agents/me/documents:
+    post:
+      summary: "Link an agent identity document (for AGENT_IDENTITY case)"
+      description: "Auth: AGENT"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /kyc/cases:
+    post:
+      summary: "Open or resubmit a case with document IDs"
+      description: "Auth: DRIVER, AGENT, FLEET_OWNER"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /kyc/cases/me:
+    get:
+      summary: "Own case status"
+      description: "Auth: Any owner"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/drivers:
+    get:
+      summary: "List drivers, filter by KYC state / approval / online / eligibility"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/drivers/{id}:
+    get:
+      summary: "Driver detail"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    patch:
+      summary: "Edit eligibility override, penalty (santim), org, approval status (old feature)"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/drivers/{id}/analytics:
+    get:
+      summary: "Driver analytics (old feature)"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/vehicles:
+    get:
+      summary: "List vehicles (old feature)"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/vehicles/{id}:
+    get:
+      summary: "Vehicle detail with documents"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/vehicles/{id}/status:
+    patch:
+      summary: "Change vehicle status (old feature)"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/documents:
+    get:
+      summary: "Read-only document browser (old /admin/documents/*; decisions are on KYC cases)"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/agents:
+    get:
+      summary: "List agents"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    post:
+      summary: "Create agent account (calls Identity)"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/agents/{id}:
+    get:
+      summary: "Agent detail"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/agents/{id}/status:
+    patch:
+      summary: "Approve, suspend, or block agent"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/agents/{id}/territories:
+    post:
+      summary: "Assign territory"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/agents/{id}/tasks:
+    post:
+      summary: "Assign an onboarding task to an agent"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/kyc/cases:
+    get:
+      summary: "Queue with filters (status, type, age)"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/kyc/rejection-reasons:
+    get:
+      summary: "Rejection reason codes"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/kyc/cases/{id}:
+    get:
+      summary: "Case and files (short-lived signed URLs); SUBMITTED moves to UNDER_REVIEW"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/kyc/cases/{id}/approve:
+    post:
+      summary: "Approve with notes (insurance: expiresAt)"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/kyc/cases/{id}/reject:
+    post:
+      summary: "Reject with a reason code"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /admin/kyc/cases/{id}/request_info:
+    post:
+      summary: "Ask for a new document"
+      description: "Auth: ADMIN"
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /internal/drivers/eligible:
+    get:
+      summary: "Eligible online drivers among ?ids= (vehicleCategory, weightKg, volumeM3)"
+      description: "Auth: Internal (Matching)"
+      security: [{ serviceToken: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /internal/drivers/online:
+    get:
+      summary: "Online drivers with position (dispatch map)"
+      description: "Auth: Internal"
+      security: [{ serviceToken: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /internal/drivers/stats:
+    get:
+      summary: "Counts: online, total, approved"
+      description: "Auth: Internal"
+      security: [{ serviceToken: [] }]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /internal/drivers/{id}:
+    get:
+      summary: "Profile, vehicle, KYC state"
+      description: "Auth: Internal"
+      security: [{ serviceToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /internal/drivers/{id}/lock:
+    post:
+      summary: "Lock driver for an offer (TTL)"
+      description: "Auth: Internal (Matching)"
+      security: [{ serviceToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    delete:
+      summary: "Release lock"
+      description: "Auth: Internal (Matching)"
+      security: [{ serviceToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /internal/vehicles/{id}:
+    get:
+      summary: "Vehicle lookup"
+      description: "Auth: Internal"
+      security: [{ serviceToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /internal/kyc/cases:
+    post:
+      summary: "Open FLEET_ORG / org truck case"
+      description: "Auth: Internal (Fleet)"
+      security: [{ serviceToken: [] }]
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /health/live:
+    get:
+      summary: "Liveness"
+      description: "Auth: Public"
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /health/ready:
+    get:
+      summary: "Readiness (DB, Kafka, Redis)"
+      description: "Auth: Public"
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+  /metrics:
+    get:
+      summary: "Prometheus metrics"
+      description: "Auth: Public"
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+        "4XX": { description: Error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
