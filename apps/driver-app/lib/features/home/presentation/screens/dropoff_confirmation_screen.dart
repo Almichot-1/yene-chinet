@@ -12,7 +12,6 @@ import '../../../../core/widgets/branded_header.dart';
 import '../../../../core/widgets/page_header.dart';
 import '../../../../core/theme/app_theme_tokens.dart';
 import '../../data/driver_repository.dart';
-import '../../models/trip.dart';
 import '../../providers/job_provider.dart';
 import '../../providers/trip_provider.dart';
 import '../../../../core/localization/app_localizations.dart';
@@ -264,7 +263,7 @@ class _DropoffConfirmationScreenState
             ),
             const SizedBox(height: 16),
             Text(
-              context.tr('dropoff_id').replaceAll('{id}', (trip?.shipmentId.isNotEmpty == true ? trip!.shipmentId.substring(0, trip.shipmentId.length.clamp(0, 4)).toUpperCase() : null) ?? '--'),
+              context.tr('dropoff_id').replaceAll('{id}', (trip.shipmentId.isNotEmpty == true ? trip.shipmentId.substring(0, trip.shipmentId.length.clamp(0, 4)).toUpperCase() : null) ?? '--'),
               style: TextStyle(
                 fontSize: 28,
                 fontWeight: FontWeight.w900,
@@ -282,7 +281,7 @@ class _DropoffConfirmationScreenState
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  trip?.dropoffAddress ?? context.tr('dropoff_destination_default'),
+                  trip.dropoffAddress ?? context.tr('dropoff_destination_default'),
                   style: TextStyle(
                     color: colors.danger,
                     fontWeight: FontWeight.w800,
@@ -478,53 +477,6 @@ class _DropoffConfirmationScreenState
             ),
           ],
         ),
-    );
-  }
-
-  Widget _buildUploadBox(String title, String subtitle, VoidCallback onTap) {
-    final colors = context.appColors;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: double.infinity,
-        height: 140,
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: colors.outline),
-        ),
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.add_a_photo_outlined,
-                color: colors.accent,
-                size: 30,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                style: TextStyle(
-                  color: colors.primaryAction,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  color: colors.secondaryText,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
