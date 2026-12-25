@@ -1,0 +1,139 @@
+openapi: 3.1.0
+info:
+  title: Customer Service
+  version: 1.0.0
+  description: |
+    Customer profiles and saved places (design 5.4). Public paths are reached through the
+    API Gateway under /api/v1. Success responses use { success, data, message?, meta? };
+    errors use { error: { code, message, details, requestId } }.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Through the API Gateway
+security:
+  - bearer: []
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    serviceToken: { type: http, scheme: bearer, description: Internal service token (audience customer-service) }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { type: object }
+            requestId: { type: string }
+    Address:
+      type: object
+      required: [addressLine1, latitude, longitude]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        label: { type: [string, 'null'] }
+        addressLine1: { type: string }
+        addressLine2: { type: [string, 'null'] }
+        city: { type: [string, 'null'] }
+        region: { type: [string, 'null'] }
+        country: { type: string, default: Ethiopia }
+        postalCode: { type: [string, 'null'] }
+        latitude: { type: number }
+        longitude: { type: number }
+        isDefault: { type: boolean, readOnly: true }
+        makeDefault: { type: boolean, writeOnly: true }
+    Customer:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        fullName: { type: string }
+        email: { type: [string, 'null'] }
+        phone: { type: [string, 'null'] }
+        companyName: { type: [string, 'null'] }
+        tinNumber: { type: [string, 'null'] }
+        isCompany: { type: boolean }
+        preferredLanguage: { type: string, enum: [en, am, om, ti] }
+        notificationsEnabled: { type: boolean }
+        photoKey: { type: [string, 'null'] }
+        photoUrl: { type: [string, 'null'], description: Short-lived signed URL }
+        address: { oneOf: [{ $ref: '#/components/schemas/Address' }, { type: 'null' }] }
+        addresses: { type: array, items: { $ref: '#/components/schemas/Address' } }
+        contacts: { type: array, items: { type: object } }
+        preferredDriverIds: { type: array, items: { type: string, format: uuid } }
+    UpdateCustomer:
+      type: object
+      description: Flat fields, or the old nested shape { profile, address, notificationsEnabled }.
+      properties:
+        fullName: { type: string }
+        email: { type: [string, 'null'] }
+        preferredLanguage: { type: string, enum: [en, am, om, ti] }
+        notificationsEnabled: { type: boolean }
+        companyName: { type: [string, 'null'] }
+        tinNumber: { type: [string, 'null'] }
+        photoKey: { type: [string, 'null'] }
+        defaultAddress: { oneOf: [{ $ref: '#/components/schemas/Address' }, { type: 'null' }] }
+  responses:
+    Error: { description: Error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+paths:
+  /customers/me:
+    get: { summary: Own profile (created on demand), tags: [Customer], responses: { '200': { description: OK }, '401': { $ref: '#/components/responses/Error' } } }
+    patch:
+      summary: Update name, email, language, notifications, company info, photo, default address
+      tags: [Customer]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/UpdateCustomer' } } } }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' } }
+  /customers/me/addresses:
+    get: { summary: List saved addresses, tags: [Addresses], responses: { '200': { description: OK } } }
+    post:
+      summary: Add address (label, lat, lng, text)
+      tags: [Addresses]
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/Address' } } } }
+      responses: { '200': { description: OK }, '422': { $ref: '#/components/responses/Error' } }
+  /customers/me/addresses/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+    patch: { summary: Edit address, tags: [Addresses], responses: { '200': { description: OK }, '404': { $ref: '#/components/responses/Error' } } }
+    delete: { summary: Remove address, tags: [Addresses], responses: { '200': { description: OK }, '404': { $ref: '#/components/responses/Error' } } }
+  /customers/me/photo/upload-url:
+    post:
+      summary: Pre-signed upload URL for a profile photo (storage-kit)
+      tags: [Photo]
+      requestBody: { content: { application/json: { schema: { type: object, required: [contentType, sizeBytes], properties: { contentType: { type: string, enum: [image/jpeg, image/png, image/webp] }, sizeBytes: { type: integer } } } } } }
+      responses: { '200': { description: '{ fileId, key, uploadUrl, method, headers, expiresAt }' } }
+  /customers/me/photo:
+    get: { summary: Current photo key and signed URL, tags: [Photo], responses: { '200': { description: OK } } }
+    patch:
+      summary: Set the uploaded photo (verifies the object)
+      tags: [Photo]
+      requestBody: { content: { application/json: { schema: { type: object, required: [fileKey], properties: { fileKey: { type: string } } } } } }
+      responses: { '200': { description: OK }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' } }
+    put: { summary: Same as PATCH, tags: [Photo], responses: { '200': { description: OK } } }
+    delete: { summary: Remove photo, tags: [Photo], responses: { '200': { description: OK } } }
+  /customers/me/contacts:
+    get: { summary: List contacts, tags: [Contacts], responses: { '200': { description: OK } } }
+    post: { summary: Add contact, tags: [Contacts], responses: { '200': { description: OK } } }
+  /customers/me/contacts/{id}:
+    delete: { summary: Remove contact, tags: [Contacts], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /customers/me/preferred-drivers:
+    get: { summary: Preferred drivers (old PreferredDriver), tags: [Preferences], responses: { '200': { description: OK } } }
+    post: { summary: Add preferred driver, tags: [Preferences], responses: { '200': { description: OK } } }
+  /customers/me/preferred-drivers/{driverId}:
+    delete: { summary: Remove preferred driver, tags: [Preferences], parameters: [{ name: driverId, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /admin/customers:
+    get:
+      summary: Search and list customers (Admin)
+      tags: [Admin]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: company, in: query, schema: { type: boolean } }
+        - { name: page, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses: { '200': { description: Paged list }, '403': { $ref: '#/components/responses/Error' } }
+  /admin/customers/{id}:
+    get: { summary: Customer detail by customer id or account id (Admin), tags: [Admin], parameters: [{ name: id, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /internal/customers/{userId}:
+    get: { summary: Lookup for Order and Notification (service token, not exposed at the gateway), tags: [Internal], security: [{ serviceToken: [] }], parameters: [{ name: userId, in: path, required: true, schema: { type: string } }], responses: { '200': { description: OK } } }
+  /internal/customers:
+    get: { summary: "Batch lookup by account ids (?ids=a,b)", tags: [Internal], security: [{ serviceToken: [] }], responses: { '200': { description: OK } } }
+  /health/live: { get: { summary: Liveness, security: [], responses: { '200': { description: OK } } } }
+  /health/ready: { get: { summary: Readiness (DB, Kafka), security: [], responses: { '200': { description: OK }, '503': { description: Not ready } } } }
