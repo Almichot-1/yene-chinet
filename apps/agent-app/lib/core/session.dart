@@ -51,8 +51,8 @@ class Session extends ChangeNotifier {
 
   Future<void> _revoke(Map<String, dynamic> loginData) async {
     final tokens = loginData['tokens'];
-    final refresh = tokens is Map ? tokens['refresh']?['token']?.toString() : null;
-    final access = tokens is Map ? tokens['access']?['token']?.toString() : null;
+    final refresh = tokens is Map && tokens['refresh'] is Map ? (tokens['refresh'] as Map)['token']?.toString() : null;
+    final access = tokens is Map && tokens['access'] is Map ? (tokens['access'] as Map)['token']?.toString() : null;
     if (refresh == null || access == null) return;
     try {
       await api.post('/auth/logout', body: {'refreshToken': refresh}, headers: {'Authorization': 'Bearer $access'}, noAuth: true);
