@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Defense in depth: if auto-backup is ever re-enabled, keep credentials,
+         the secure storage (FlutterSecureStorage is encrypted with a
+         device-bound keystore) and offline caches out of cloud backups.
+         allowBackup="false" in the manifest is the primary control. -->
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>
